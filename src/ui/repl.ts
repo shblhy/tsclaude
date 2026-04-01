@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -553,6 +553,7 @@ export class REPL {
             `    /hash       文件哈希计算（/hash [algo] <file>）`,
             `    /count      代码行数统计（/count [dir]）`,
             `    /deps       项目依赖分析（/deps [dir]）`,
+            `    /changelog  Git 变更日志（/changelog [n]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -870,6 +871,11 @@ export class REPL {
       case '/deps': {
         const arg = cmd.slice('/deps'.length).trim();
         this.handleDeps(arg);
+        break;
+      }
+      case '/changelog': {
+        const arg = cmd.slice('/changelog'.length).trim();
+        this.handleChangelog(arg);
         break;
       }
       case '/quit':
@@ -4262,6 +4268,98 @@ export class REPL {
         }
       } catch (e: any) {
         console.log(`${C.error}解析 requirements.txt 失败: ${e.message}${C.reset}`);
+      }
+    }
+  }
+
+  /** /changelog 命令：Git 变更日志生成 */
+  private handleChangelog(arg: string): void {
+    const limit = parseInt(arg, 10) || 30;
+
+    try {
+      const output = require('node:child_process').execSync(
+        `git log --oneline --format="%h|%ad|%s" --date=short -${limit}`,
+        { cwd: this.config.cwd, encoding: 'utf-8', timeout: 5000 },
+      ) as string;
+
+      if (!output.trim()) {
+        console.log(`${C.dim}无 git 提交记录${C.reset}`);
+        return;
+      }
+
+      const commits: Array<{ hash: string; date: string; message: string }> = [];
+      for (const line of output.trim().split('\n')) {
+        const parts = line.split('|');
+        if (parts.length < 3) continue;
+        commits.push({
+          hash: parts[0].trim(),
+          date: parts[1].trim(),
+          message: parts.slice(2).join('|').trim(),
+        });
+      }
+
+      if (commits.length === 0) {
+        console.log(`${C.dim}无可解析的提交记录${C.reset}`);
+        return;
+      }
+
+      // 按类型分组
+      const TYPE_MAP: Record<string, string> = {
+        feat: '新功能', fix: '修复', docs: '文档', style: '样式',
+        refactor: '重构', perf: '性能', test: '测试', build: '构建',
+        ci: 'CI/CD', chore: '杂项', revert: '回滚',
+      };
+      const ORDER = ['新功能', '修复', '性能', '重构', '文档', '测试', '构建', 'CI/CD', '样式', '杂项', '回滚', '其他'];
+
+      const groups = new Map<string, Array<{ hash: string; description: string; scope: string; breaking: boolean }>>();
+
+      for (const c of commits) {
+        const match = c.message.match(/^(\w+)(?:\(([^)]*)\))?(!)?\s*:\s*(.*)$/);
+        let type: string, scope: string, description: string, breaking: boolean;
+        if (match) {
+          type = match[1].toLowerCase();
+          scope = match[2] || '';
+          breaking = match[3] === '!';
+          description = match[4].trim();
+        } else {
+          type = 'other';
+          scope = '';
+          breaking = false;
+          description = c.message;
+        }
+        const category = TYPE_MAP[type] || '其他';
+        const list = groups.get(category) || [];
+        list.push({ hash: c.hash, description, scope, breaking });
+        groups.set(category, list);
+      }
+
+      // 日期范围
+      const dates = commits.map(c => c.date).filter(Boolean);
+      const dateRange = dates.length > 1 ? `${dates[dates.length - 1]} ~ ${dates[0]}` : dates[0] || '';
+
+      console.log(`\n${C.dim}变更日志（${commits.length} 条提交，${dateRange}）:${C.reset}\n`);
+
+      const sortedKeys = [...groups.keys()].sort((a, b) => {
+        const ai = ORDER.indexOf(a);
+        const bi = ORDER.indexOf(b);
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      });
+
+      for (const category of sortedKeys) {
+        const items = groups.get(category)!;
+        console.log(`  ${C.dim}### ${category} (${items.length})${C.reset}`);
+        for (const item of items) {
+          const scope = item.scope ? `[${item.scope}] ` : '';
+          const breaking = item.breaking ? '⚠️ ' : '';
+          console.log(`    ${breaking}${scope}${item.description} (${item.hash})`);
+        }
+        console.log('');
+      }
+    } catch (e: any) {
+      if (e.message?.includes('not a git repository')) {
+        console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      } else {
+        console.log(`${C.error}执行 git log 失败: ${e.message}${C.reset}`);
       }
     }
   }
