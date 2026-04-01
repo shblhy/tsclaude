@@ -15,6 +15,7 @@ import { APIClient } from './api_client.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { PermissionChecker } from '../tools/permissions.js';
 import { PermissionRequest } from '../tools/base.js';
+import { buildClaudeMdPrompt } from './claudemd.js';
 
 /** yield 类型：文本字符串 或 权限请求（暂停等待用户决策） */
 export type QueryChunk = string | PermissionRequest;
@@ -140,11 +141,16 @@ export class QueryEngine {
   }
 
   private buildSystemPrompt(): string {
-    return [
+    const parts = [
       '你是 tsclaude，一个 AI 编程助手。',
       `当前工作目录: ${this.config.cwd}`,
       `可用工具: ${this.toolRegistry.names().join(', ')}`,
-    ].join('\n');
+    ];
+    const claudeMd = buildClaudeMdPrompt(this.config.cwd);
+    if (claudeMd) {
+      parts.push('', '# 项目指令（来自 CLAUDE.md）', claudeMd);
+    }
+    return parts.join('\n');
   }
 
   clearHistory(): void {
