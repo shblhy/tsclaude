@@ -67,6 +67,16 @@ export class ToolRegistry {
     return count;
   }
 
+  /** 获取所有工具的详情列表 */
+  list(): Array<{ name: string; description: string; readOnly: boolean; mcp: boolean }> {
+    return [...this.tools.values()].map(t => ({
+      name: t.name,
+      description: t.description,
+      readOnly: t.isReadOnly(),
+      mcp: t.name.startsWith('mcp__'),
+    }));
+  }
+
   /** 序列化为 Anthropic API 的 tools 格式 */
   getSchema(): Array<{ name: string; description: string; input_schema: object }> {
     return [...this.tools.values()].map(t => ({

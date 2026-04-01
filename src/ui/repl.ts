@@ -225,6 +225,7 @@ export class REPL {
             `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
             `  /cost     显示 token 用量和预估费用`,
             `  /status   显示当前会话状态`,
+            `  /tools    列出所有可用工具`,
             `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
@@ -264,6 +265,9 @@ export class REPL {
         break;
       case '/status':
         this.showStatus();
+        break;
+      case '/tools':
+        this.showTools();
         break;
       case '/export': {
         const arg = cmd.slice('/export'.length).trim();
@@ -374,6 +378,21 @@ export class REPL {
         `  Tokens:   ${this.totalInputTokens.toLocaleString()} in / ${this.totalOutputTokens.toLocaleString()} out`,
       ].join('\n'),
     );
+  }
+
+  /** /tools 命令：列出所有可用工具 */
+  private showTools(): void {
+    const tools = this.engine.getToolRegistry().list();
+    if (tools.length === 0) {
+      console.log(`${C.dim}无可用工具${C.reset}`);
+      return;
+    }
+    console.log(`${C.dim}可用工具（${tools.length} 个）：${C.reset}`);
+    for (const t of tools) {
+      const tag = t.mcp ? `${C.dim}[MCP]${C.reset}` : t.readOnly ? `${C.toolRo}[只读]${C.reset}` : `${C.toolRw}[写]${C.reset}`;
+      const nameColor = t.mcp ? C.dim : (t.readOnly ? C.toolRo : C.toolRw);
+      console.log(`  ${tag} ${nameColor}${t.name}${C.reset}  ${C.dim}${t.description.slice(0, 60)}${C.reset}`);
+    }
   }
 
   /** /sessions 命令：列出或加载历史会话 */
