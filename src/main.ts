@@ -65,6 +65,17 @@ function readStdin(): Promise<string> {
 }
 
 async function main() {
+  // ── --dir 提前处理：在加载配置前切换目录 ──────────────────────
+  if (opts.dir) {
+    const dirPath = require('path').resolve(opts.dir);
+    if (require('fs').existsSync(dirPath)) {
+      process.chdir(dirPath);
+    } else {
+      console.error(`错误：目录不存在: ${dirPath}`);
+      process.exit(1);
+    }
+  }
+
   // ── 加载配置和认证（第5层）────────────────────────────────────
   const { loadConfig } = await import('./infra/config.js');
   const { getApiKey }  = await import('./infra/auth.js');
@@ -79,16 +90,7 @@ async function main() {
     if (!isNaN(n) && n >= 1) config.maxTurns = n;
   }
   if (opts.verbose) config.verbose = true;
-  if (opts.dir) {
-    const dirPath = require('path').resolve(opts.dir);
-    if (require('fs').existsSync(dirPath)) {
-      config.cwd = dirPath;
-      process.chdir(dirPath);
-    } else {
-      console.error(`错误：目录不存在: ${dirPath}`);
-      process.exit(1);
-    }
-  }
+  if (opts.dir) config.cwd = process.cwd();
 
   const apiKey = getApiKey();
   if (!apiKey) {
