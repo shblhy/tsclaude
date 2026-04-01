@@ -249,22 +249,24 @@ export class QueryEngine {
   }
 
   /** 撤销最后一轮对话：从末尾向前删除，直到删掉最近的真正用户消息 */
-  undoLastTurn(): { removed: number; preview: string } {
+  undoLastTurn(): { removed: number; preview: string; fullContent: string } {
     if (this.messages.length === 0) {
-      return { removed: 0, preview: '' };
+      return { removed: 0, preview: '', fullContent: '' };
     }
     let removed = 0;
     let preview = '';
+    let fullContent = '';
     while (this.messages.length > 0) {
       const msg = this.messages[this.messages.length - 1];
       this.messages.pop();
       removed++;
       if (msg.role === 'user' && typeof msg.content === 'string') {
+        fullContent = msg.content;
         preview = msg.content.slice(0, 80);
         break;
       }
     }
-    return { removed, preview };
+    return { removed, preview, fullContent };
   }
 
   /** 获取工具注册表（供 MCP 工具注入） */

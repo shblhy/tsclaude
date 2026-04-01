@@ -150,8 +150,19 @@ export class REPL {
 
       // 斜杠命令（对应 Claude Code 的 commands/ 目录）
       if (input.startsWith('/')) {
-        await this.handleCommand(input, rl);
-        continue;
+        // /retry 特殊处理：需要 undo + 重新提交
+        if (input.trim() === '/retry') {
+          const { removed, fullContent } = this.engine.undoLastTurn();
+          if (removed === 0 || !fullContent) {
+            console.log(`${C.dim}对话为空，无可重试内容${C.reset}`);
+            continue;
+          }
+          console.log(`${C.dim}♻ 重试: ${fullContent.slice(0, 60)}...${C.reset}`);
+          input = fullContent; // 重新提交
+        } else {
+          await this.handleCommand(input, rl);
+          continue;
+        }
       }
 
       // 流式渲染助手回复
@@ -248,6 +259,7 @@ export class REPL {
             `  /diff     显示 git diff（--staged / <file>）`,
             `  /context  将文件内容添加到对话上下文（/context <file>）`,
             `  /undo     撤销最后一轮对话`,
+            `  /retry    重新发送最后一条消息`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
