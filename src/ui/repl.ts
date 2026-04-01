@@ -130,6 +130,8 @@ export class REPL {
       // 流式渲染助手回复
       const spinner = this.startSpinner();
       process.stdout.write(C.assist);
+      let turnInputTokens = 0;
+      let turnOutputTokens = 0;
       try {
         for await (const chunk of this.engine.submit(input)) {
           if (chunk instanceof PermissionRequest) {
@@ -140,6 +142,8 @@ export class REPL {
             this.engine.resolvePermission(chunk.id, decision);
             process.stdout.write(C.assist);
           } else if (chunk instanceof UsageInfo) {
+            turnInputTokens  += chunk.inputTokens;
+            turnOutputTokens += chunk.outputTokens;
             this.totalInputTokens  += chunk.inputTokens;
             this.totalOutputTokens += chunk.outputTokens;
             this.apiCallCount++;
@@ -170,9 +174,11 @@ export class REPL {
         process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
       } finally {
         process.stdout.write(C.reset + '\n');
-        if (this.totalInputTokens > 0) {
+        if (turnInputTokens > 0) {
+          const turnTotal = turnInputTokens + turnOutputTokens;
+          const cumTotal = this.totalInputTokens + this.totalOutputTokens;
           process.stdout.write(
-            `${C.dim}tokens: ${this.totalInputTokens} in / ${this.totalOutputTokens} out${C.reset}\n`,
+            `${C.dim}tokens: +${turnTotal.toLocaleString()} (${turnInputTokens} in / ${turnOutputTokens} out) | 累计 ${cumTotal.toLocaleString()}${C.reset}\n`,
           );
         }
         process.stdout.write('\n');
