@@ -326,7 +326,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -536,6 +536,7 @@ export class REPL {
             `    /summarize   AI 总结当前对话（/summarize [last N]）`,
             `    /tag         会话标签管理（/tag <name> / list / remove）`,
             `    /tree        目录树结构（/tree [path] [depth]）`,
+            `    /chart       ASCII 数据图表（/chart bar|spark ...）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -775,6 +776,11 @@ export class REPL {
       case '/tree': {
         const arg = cmd.slice('/tree'.length).trim();
         this.handleTree(arg);
+        break;
+      }
+      case '/chart': {
+        const arg = cmd.slice('/chart'.length).trim();
+        this.handleChart(arg);
         break;
       }
       case '/quit':
@@ -2919,6 +2925,71 @@ export class REPL {
     }
     if (tree.length > maxLines) {
       console.log(`${C.dim}... 省略 ${tree.length - maxLines} 项（共 ${tree.length} 项）${C.reset}`);
+    }
+  }
+
+  /** /chart 命令：ASCII 数据可视化 */
+  private handleChart(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法:${C.reset}`);
+      console.log(`  /chart bar  label1:val1 label2:val2 ...  水平柱状图`);
+      console.log(`  /chart spark 1,2,3,4,5                  迷你折线图`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const subCmd = parts[0];
+    const rest = parts.slice(1).join(' ');
+
+    switch (subCmd) {
+      case 'bar': {
+        const pairs = rest.trim().split(/\s+/);
+        const data: Array<{ label: string; value: number }> = [];
+        for (const pair of pairs) {
+          const [label, valStr] = pair.split(':');
+          if (label && valStr) {
+            const value = parseFloat(valStr);
+            if (!isNaN(value)) data.push({ label, value });
+          }
+        }
+        if (data.length === 0) {
+          console.log(`${C.error}无有效数据。格式: /chart bar label1:val1 label2:val2${C.reset}`);
+          return;
+        }
+        const maxVal = Math.max(...data.map(d => d.value));
+        const maxLabelLen = Math.max(...data.map(d => d.label.length));
+        const maxWidth = 40;
+        console.log('');
+        for (const item of data) {
+          const barLen = maxVal > 0 ? Math.round((item.value / maxVal) * maxWidth) : 0;
+          const bar = '█'.repeat(barLen);
+          const label = item.label.padEnd(maxLabelLen);
+          console.log(`  ${C.dim}${label}${C.reset} │ ${C.toolRo}${bar}${C.reset} ${item.value}`);
+        }
+        console.log('');
+        break;
+      }
+      case 'spark': {
+        const values = rest.split(',').map(s => parseFloat(s.trim())).filter(n => !isNaN(n));
+        if (values.length === 0) {
+          console.log(`${C.error}无有效数据。格式: /chart spark 1,2,3,4,5${C.reset}`);
+          return;
+        }
+        const chars = '▁▂▃▄▅▆▇█';
+        const min = Math.min(...values);
+        const max = Math.max(...values);
+        const range = max - min;
+        const spark = values.map(v => {
+          if (range === 0) return chars[4];
+          const idx = Math.round(((v - min) / range) * (chars.length - 1));
+          return chars[idx];
+        }).join('');
+        console.log(`\n  ${spark}`);
+        console.log(`  ${C.dim}min=${min} max=${max} count=${values.length}${C.reset}\n`);
+        break;
+      }
+      default:
+        console.log(`${C.error}未知子命令: ${subCmd}。用法: /chart bar|spark ...${C.reset}`);
     }
   }
 
