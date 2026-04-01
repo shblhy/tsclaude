@@ -20,12 +20,14 @@ export interface SessionMeta {
   updatedAt: string;
   messageCount: number;
   firstUserMessage: string;
+  tags?: string[];
 }
 
 export class SessionStore {
   private sessionId: string;
   private sessionDir: string;
   private cwd: string;
+  private sessionTags: Set<string> = new Set();
 
   constructor(cwd: string, sessionId?: string, sessionsDir?: string) {
     this.cwd = cwd;
@@ -50,6 +52,7 @@ export class SessionStore {
       updatedAt: new Date().toISOString(),
       messageCount: messages.length,
       firstUserMessage: this.extractFirstUser(messages),
+      tags: this.sessionTags.size > 0 ? [...this.sessionTags] : undefined,
     };
 
     // 第一行是元数据，后续每行一条消息
@@ -143,5 +146,32 @@ export class SessionStore {
       }
     }
     return '';
+  }
+
+  /** 标签管理 */
+  addTag(tag: string): boolean {
+    if (this.sessionTags.has(tag)) return false;
+    this.sessionTags.add(tag);
+    return true;
+  }
+
+  removeTag(tag: string): boolean {
+    return this.sessionTags.delete(tag);
+  }
+
+  getTags(): string[] {
+    return [...this.sessionTags];
+  }
+
+  hasTag(tag: string): boolean {
+    return this.sessionTags.has(tag);
+  }
+
+  /** 从元数据恢复标签 */
+  loadTags(): void {
+    const meta = this.readMeta();
+    if (meta?.tags) {
+      this.sessionTags = new Set(meta.tags);
+    }
   }
 }

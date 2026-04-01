@@ -247,6 +247,7 @@ export class REPL {
     const latest = this.sessionStore.loadLatest();
     if (latest) {
       this.engine.restoreMessages(latest.messages);
+      this.sessionStore.loadTags();
       console.log(`✓ 已恢复会话 ${latest.meta.id}（${latest.meta.messageCount} 条消息）\n`);
     } else {
       console.log('无可恢复的会话，开始新对话\n');
@@ -266,7 +267,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -474,6 +475,7 @@ export class REPL {
             `    /blame       Git blame（/blame <file> [line-range]）`,
             `    /freq        文件词频分析（/freq <file> [top=20]）`,
             `    /summarize   AI 总结当前对话（/summarize [last N]）`,
+            `    /tag         会话标签管理（/tag <name> / list / remove）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -703,6 +705,11 @@ export class REPL {
       case '/summarize': {
         const arg = cmd.slice('/summarize'.length).trim();
         await this.handleSummarize(arg);
+        break;
+      }
+      case '/tag': {
+        const arg = cmd.slice('/tag'.length).trim();
+        this.handleTag(arg);
         break;
       }
       case '/quit':
@@ -2720,6 +2727,52 @@ export class REPL {
       process.stdout.write(C.reset + '\n');
     } catch (err: any) {
       console.log(`${C.error}总结失败: ${err.message}${C.reset}`);
+    }
+  }
+
+  /** /tag 命令：会话标签管理 */
+  private handleTag(arg: string): void {
+    if (!arg || arg === 'list') {
+      const tags = this.sessionStore.getTags();
+      if (tags.length === 0) {
+        console.log(`${C.dim}当前会话无标签。使用 /tag <name> 添加${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}当前会话标签：${C.reset}`);
+      for (const tag of tags) {
+        console.log(`  ${C.toolRo}#${tag}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const tag = arg.slice(7).trim();
+      if (!tag) {
+        console.log(`${C.error}用法: /tag remove <name>${C.reset}`);
+        return;
+      }
+      if (this.sessionStore.removeTag(tag)) {
+        // 立即保存以持久化标签变更
+        this.sessionStore.save(this.engine.getMessages());
+        console.log(`✓ 标签 #${tag} 已删除`);
+      } else {
+        console.log(`${C.error}标签 #${tag} 不存在${C.reset}`);
+      }
+      return;
+    }
+
+    // 默认：添加标签
+    const tag = arg.replace(/^#/, '').trim();
+    if (!tag) {
+      console.log(`${C.error}用法: /tag <name>${C.reset}`);
+      return;
+    }
+    if (this.sessionStore.addTag(tag)) {
+      // 立即保存以持久化标签
+      this.sessionStore.save(this.engine.getMessages());
+      console.log(`✓ 标签 #${tag} 已添加（共 ${this.sessionStore.getTags().length} 个）`);
+    } else {
+      console.log(`${C.dim}标签 #${tag} 已存在${C.reset}`);
     }
   }
 
