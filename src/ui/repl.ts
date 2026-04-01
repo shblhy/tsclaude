@@ -326,7 +326,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -535,6 +535,7 @@ export class REPL {
             `    /freq        文件词频分析（/freq <file> [top=20]）`,
             `    /summarize   AI 总结当前对话（/summarize [last N]）`,
             `    /tag         会话标签管理（/tag <name> / list / remove）`,
+            `    /tree        目录树结构（/tree [path] [depth]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -769,6 +770,11 @@ export class REPL {
       case '/tag': {
         const arg = cmd.slice('/tag'.length).trim();
         this.handleTag(arg);
+        break;
+      }
+      case '/tree': {
+        const arg = cmd.slice('/tree'.length).trim();
+        this.handleTree(arg);
         break;
       }
       case '/quit':
@@ -2832,6 +2838,87 @@ export class REPL {
       console.log(`✓ 标签 #${tag} 已添加（共 ${this.sessionStore.getTags().length} 个）`);
     } else {
       console.log(`${C.dim}标签 #${tag} 已存在${C.reset}`);
+    }
+  }
+
+  /** 忽略的目录 */
+  private static readonly TREE_IGNORE = new Set([
+    'node_modules', '.git', '.vscode', '.idea', '__pycache__',
+    'dist', 'build', '.next', '.cache', 'coverage', '.tsclaude',
+  ]);
+
+  /** 构建目录树 */
+  private buildTree(dirPath: string, prefix: string, maxDepth: number, depth: number): string[] {
+    if (depth >= maxDepth) return [];
+    const lines: string[] = [];
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    } catch { return []; }
+
+    entries.sort((a, b) => {
+      if (a.isDirectory() && !b.isDirectory()) return -1;
+      if (!a.isDirectory() && b.isDirectory()) return 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    entries = entries.filter(e => {
+      if (e.name.startsWith('.') && e.isDirectory()) return false;
+      if (e.isDirectory() && (this.constructor as typeof Repl).TREE_IGNORE.has(e.name)) return false;
+      return true;
+    });
+
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const isLast = i === entries.length - 1;
+      const connector = isLast ? '└── ' : '├── ';
+      const childPrefix = isLast ? '    ' : '│   ';
+
+      if (entry.isDirectory()) {
+        lines.push(`${prefix}${connector}${C.toolRo}${entry.name}/${C.reset}`);
+        lines.push(...this.buildTree(path.join(dirPath, entry.name), prefix + childPrefix, maxDepth, depth + 1));
+      } else {
+        lines.push(`${prefix}${connector}${entry.name}`);
+      }
+    }
+    return lines;
+  }
+
+  /** /tree 命令：目录树结构 */
+  private handleTree(arg: string): void {
+    const parts = arg.split(/\s+/).filter(Boolean);
+    let targetPath = this.config.cwd;
+    let maxDepth = 3;
+
+    if (parts[0] && !/^\d+$/.test(parts[0])) {
+      targetPath = parts[0].startsWith('~')
+        ? path.join(os.homedir(), parts[0].slice(1))
+        : path.resolve(parts[0]);
+      if (parts[1]) maxDepth = parseInt(parts[1], 10) || 3;
+    } else if (parts[0]) {
+      maxDepth = parseInt(parts[0], 10) || 3;
+    }
+
+    if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isDirectory()) {
+      console.log(`${C.error}目录不存在: ${targetPath}${C.reset}`);
+      return;
+    }
+
+    const short = targetPath === this.config.cwd ? '.' : targetPath.split('/').slice(-2).join('/');
+    console.log(`${C.toolRo}${short}${C.reset}`);
+    const tree = this.buildTree(targetPath, '', maxDepth, 0);
+
+    if (tree.length === 0) {
+      console.log(`${C.dim}（空目录）${C.reset}`);
+      return;
+    }
+
+    const maxLines = 200;
+    for (let i = 0; i < Math.min(tree.length, maxLines); i++) {
+      console.log(tree[i]);
+    }
+    if (tree.length > maxLines) {
+      console.log(`${C.dim}... 省略 ${tree.length - maxLines} 项（共 ${tree.length} 项）${C.reset}`);
     }
   }
 
