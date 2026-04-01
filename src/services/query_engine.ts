@@ -17,8 +17,16 @@ import { PermissionChecker } from '../tools/permissions.js';
 import { PermissionRequest } from '../tools/base.js';
 import { buildClaudeMdPrompt } from './claudemd.js';
 
-/** yield 类型：文本字符串 或 权限请求（暂停等待用户决策） */
-export type QueryChunk = string | PermissionRequest;
+/** token 用量信息 */
+export class UsageInfo {
+  constructor(
+    public readonly inputTokens: number,
+    public readonly outputTokens: number,
+  ) {}
+}
+
+/** yield 类型：文本字符串 或 权限请求 或 token 用量 */
+export type QueryChunk = string | PermissionRequest | UsageInfo;
 
 export class QueryEngine {
   private apiClient:    APIClient;
@@ -98,6 +106,8 @@ export class QueryEngine {
         rawContent = chunk.content;
       } else if (chunk.type === 'tool_use') {
         toolCalls.push(chunk);
+      } else if (chunk.type === 'usage' && chunk.usage) {
+        yield new UsageInfo(chunk.usage.inputTokens, chunk.usage.outputTokens);
       }
     }
 

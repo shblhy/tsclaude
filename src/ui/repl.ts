@@ -12,6 +12,7 @@
  */
 import * as readline from 'node:readline';
 import { QueryEngine } from '../services/query_engine.js';
+import { UsageInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
 import type { Config } from '../infra/config.js';
 
@@ -27,6 +28,9 @@ const C = {
 
 export class REPL {
   private engine: QueryEngine;
+
+  private totalInputTokens  = 0;
+  private totalOutputTokens = 0;
 
   constructor(config: Config, apiKey: string) {
     this.engine = new QueryEngine(config, apiKey);
@@ -76,6 +80,9 @@ export class REPL {
             const decision = await this.askPermission(chunk, rl);
             this.engine.resolvePermission(chunk.id, decision);
             process.stdout.write(C.assist);
+          } else if (chunk instanceof UsageInfo) {
+            this.totalInputTokens  += chunk.inputTokens;
+            this.totalOutputTokens += chunk.outputTokens;
           } else {
             process.stdout.write(chunk);
           }
@@ -83,7 +90,13 @@ export class REPL {
       } catch (e: any) {
         process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
       } finally {
-        process.stdout.write(C.reset + '\n\n');
+        process.stdout.write(C.reset + '\n');
+        if (this.totalInputTokens > 0) {
+          process.stdout.write(
+            `${C.dim}tokens: ${this.totalInputTokens} in / ${this.totalOutputTokens} out${C.reset}\n`,
+          );
+        }
+        process.stdout.write('\n');
       }
     }
 

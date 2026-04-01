@@ -8,12 +8,13 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { MessageParam } from '@anthropic-ai/sdk/resources.js';
 
 export interface StreamChunk {
-  type: 'text' | 'tool_use' | 'raw_content';
+  type: 'text' | 'tool_use' | 'raw_content' | 'usage';
   text?: string;
   id?: string;
   name?: string;
   input?: Record<string, unknown>;
   content?: Anthropic.ContentBlock[];
+  usage?: { inputTokens: number; outputTokens: number };
 }
 
 export interface StreamParams {
@@ -53,9 +54,19 @@ export class APIClient {
       }
     }
 
-    // 最终消息：含完整工具调用信息
+    // 最终消息：含完整工具调用信息和 token 用量
     const final = await stream.finalMessage();
     yield { type: 'raw_content', content: final.content };
+
+    if (final.usage) {
+      yield {
+        type: 'usage',
+        usage: {
+          inputTokens:  final.usage.input_tokens,
+          outputTokens: final.usage.output_tokens,
+        },
+      };
+    }
 
     for (const block of final.content) {
       if (block.type === 'tool_use') {
