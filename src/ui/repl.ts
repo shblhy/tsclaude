@@ -88,6 +88,30 @@ export class REPL {
     }
   }
 
+  /** 启动欢迎画面 */
+  private showWelcome(): void {
+    const model = this.engine.getModel();
+    const toolCount = this.engine.getToolRegistry().names().length;
+    const mcpCount = this.mcpClients.size;
+
+    // git 信息
+    let gitInfo = '';
+    try {
+      const branch = child_process.execSync('git rev-parse --abbrev-ref HEAD', {
+        cwd: this.config.cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      }).trim();
+      gitInfo = `  ${C.dim}git: ${branch}${C.reset}`;
+    } catch { /* not a git repo */ }
+
+    const lines = [
+      `${C.assist}tsclaude${C.reset}  ${C.dim}模型: ${model} | 工具: ${toolCount}${mcpCount > 0 ? ` + MCP ${mcpCount}` : ''}${C.reset}`,
+      `  ${C.dim}目录: ${this.config.cwd}${C.reset}` + (gitInfo ? `\n${gitInfo}` : ''),
+      `  ${C.dim}/help 帮助  Ctrl+C 取消/退出  行尾 \\ 或 { 或 """ 多行输入${C.reset}`,
+      '',
+    ];
+    console.log(lines.join('\n'));
+  }
+
   /** 优雅退出：保存会话、断开 MCP、保存历史 */
   private shutdown(): void {
     console.log('\n再见！');
@@ -139,7 +163,7 @@ export class REPL {
       process.exit(0);
     });
 
-    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 取消/退出，行尾 \\ 或 { 或 """ 多行输入${C.reset}\n`);
+    this.showWelcome();
 
     // REPL 主循环（对应 Claude Code 的 useREPLInput hook）
     while (true) {
