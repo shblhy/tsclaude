@@ -200,6 +200,7 @@ export class REPL {
             `  /model    查看或切换模型（如 /model claude-sonnet-4-6）`,
             `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
             `  /cost     显示 token 用量和预估费用`,
+            `  /status   显示当前会话状态`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -235,6 +236,9 @@ export class REPL {
       }
       case '/cost':
         this.showCost();
+        break;
+      case '/status':
+        this.showStatus();
         break;
       case '/export': {
         const arg = cmd.slice('/export'.length).trim();
@@ -316,6 +320,27 @@ export class REPL {
         `  Output:  ${this.totalOutputTokens.toLocaleString()} tokens  ($${outputCost.toFixed(4)})`,
         `  预估总计: $${totalCost.toFixed(4)}`,
         `${C.dim}（基于 Sonnet 定价，实际费用以账单为准）${C.reset}`,
+      ].join('\n'),
+    );
+  }
+
+  /** /status 命令：显示当前会话状态 */
+  private showStatus(): void {
+    const model = this.engine.getModel();
+    const msgs = this.engine.getMessages();
+    const toolNames = this.engine.getToolRegistry().names();
+    const mcpCount = this.mcpClients.length;
+    const sessionInfo = this.sessionStore.info();
+
+    console.log(
+      [
+        `${C.dim}─── 会话状态 ───${C.reset}`,
+        `  模型:     ${model}`,
+        `  消息数:   ${msgs.length}`,
+        `  工具数:   ${toolNames.length}（含 MCP: ${mcpCount} 个服务器）`,
+        `  会话ID:   ${sessionInfo?.id ?? '(未保存)'}`,
+        `  API调用:  ${this.apiCallCount} 次`,
+        `  Tokens:   ${this.totalInputTokens.toLocaleString()} in / ${this.totalOutputTokens.toLocaleString()} out`,
       ].join('\n'),
     );
   }
