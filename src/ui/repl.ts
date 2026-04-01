@@ -13,6 +13,7 @@
 import * as readline from 'node:readline';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as child_process from 'node:child_process';
 import { QueryEngine } from '../services/query_engine.js';
 import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
@@ -244,6 +245,7 @@ export class REPL {
             `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
             `  /alias    自定义命令别名（add / list / remove）`,
             `  /config   查看或修改运行时配置（list / set / reset）`,
+            `  /diff     显示 git diff（--staged / <file>）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -314,6 +316,11 @@ export class REPL {
       case '/config': {
         const arg = cmd.slice('/config'.length).trim();
         this.handleConfig(arg);
+        break;
+      }
+      case '/diff': {
+        const arg = cmd.slice('/diff'.length).trim();
+        this.handleDiff(arg);
         break;
       }
       case '/quit':
@@ -687,6 +694,55 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /config list | set <key> <value> | reset <key>${C.reset}`);
+  }
+
+  /** /diff 命令：显示 git diff */
+  private handleDiff(arg: string): void {
+    try {
+      // 检测是否在 git 仓库中
+      child_process.execSync('git rev-parse --git-dir', { cwd: this.config.cwd, stdio: 'ignore' });
+    } catch {
+      console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      return;
+    }
+
+    let gitArgs = 'diff';
+    if (arg === '--staged' || arg === '--cached') {
+      gitArgs = 'diff --staged';
+    } else if (arg) {
+      gitArgs = `diff -- ${arg}`;
+    }
+
+    try {
+      const diff = child_process.execSync(`git ${gitArgs}`, {
+        cwd: this.config.cwd,
+        encoding: 'utf-8',
+        maxBuffer: 10 * 1024 * 1024,
+      }).trim();
+
+      if (!diff) {
+        console.log(`${C.dim}无更改${C.reset}`);
+        return;
+      }
+
+      // 简单的语法高亮
+      const lines = diff.split('\n');
+      for (const line of lines) {
+        if (line.startsWith('+++') || line.startsWith('---')) {
+          process.stdout.write(`${C.dim}${line}${C.reset}\n`);
+        } else if (line.startsWith('+')) {
+          process.stdout.write(`${C.success}${line}${C.reset}\n`);
+        } else if (line.startsWith('-')) {
+          process.stdout.write(`${C.error}${line}${C.reset}\n`);
+        } else if (line.startsWith('@@')) {
+          process.stdout.write(`${C.toolRo}${line}${C.reset}\n`);
+        } else {
+          process.stdout.write(`${line}\n`);
+        }
+      }
+    } catch (e: any) {
+      console.log(`${C.error}git diff 失败: ${e.message}${C.reset}`);
+    }
   }
 
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
