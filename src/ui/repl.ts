@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -548,6 +548,7 @@ export class REPL {
             `    /json       JSON 美化和查询（/json <file> [path]）`,
             `    /lint       代码质量检查（/lint <file|dir>）`,
             `    /diffstat   Git diff 可视化统计（/diffstat [ref]）`,
+            `    /envcheck   环境健康检查`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -844,6 +845,9 @@ export class REPL {
         this.handleDiffstat(arg);
         break;
       }
+      case '/envcheck':
+        this.handleEnvcheck();
+        break;
       case '/quit':
         this.shutdown();
         rl.close();
@@ -3821,6 +3825,95 @@ export class REPL {
     }
 
     console.log(`\n${C.dim}  ${entries.length} 文件变更, \x1b[32m+${totalAdded}\x1b[0m${C.dim} / \x1b[31m-${totalDeleted}\x1b[0m${C.dim} 行${C.reset}\n`);
+  }
+
+  /** /envcheck 命令：环境健康检查 */
+  private handleEnvcheck(): void {
+    const dir = this.config.cwd;
+    const results: Array<{ name: string; status: string; message: string }> = [];
+    const statusIcon = (s: string) => s === 'ok' ? '✓' : s === 'warn' ? '⚠' : s === 'error' ? '✗' : 'ℹ';
+    const statusColor = (s: string) => s === 'ok' ? C.toolRo : s === 'error' ? C.error : C.dim;
+
+    // Node 版本
+    results.push({ name: 'Node.js', status: 'info', message: process.version });
+
+    // 平台
+    results.push({ name: '平台', status: 'info', message: `${os.platform()} ${os.arch()}` });
+
+    // Git
+    try {
+      const branch = child_process.execSync('git rev-parse --abbrev-ref HEAD', {
+        cwd: dir, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      }).trim();
+      results.push({ name: 'Git 分支', status: 'ok', message: branch });
+
+      const status = child_process.execSync('git status --porcelain', {
+        cwd: dir, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      }).trim();
+      const changedFiles = status ? status.split('\n').length : 0;
+      results.push({
+        name: 'Git 状态',
+        status: changedFiles > 0 ? 'warn' : 'ok',
+        message: changedFiles > 0 ? `${changedFiles} 个未提交文件` : '工作区干净',
+      });
+    } catch {
+      results.push({ name: 'Git', status: 'warn', message: '非 Git 仓库' });
+    }
+
+    // 项目文件检查
+    const checks = [
+      ['package.json', 'package.json'],
+      ['tsconfig.json', 'TypeScript 配置'],
+      ['.gitignore', '.gitignore'],
+    ];
+    for (const [file, label] of checks) {
+      const exists = fs.existsSync(path.join(dir, file));
+      results.push({ name: label, status: exists ? 'ok' : 'info', message: exists ? '存在' : '不存在' });
+    }
+
+    // 包管理器
+    if (fs.existsSync(path.join(dir, 'pnpm-lock.yaml'))) {
+      results.push({ name: '包管理器', status: 'info', message: 'pnpm' });
+    } else if (fs.existsSync(path.join(dir, 'yarn.lock'))) {
+      results.push({ name: '包管理器', status: 'info', message: 'yarn' });
+    } else if (fs.existsSync(path.join(dir, 'package-lock.json'))) {
+      results.push({ name: '包管理器', status: 'info', message: 'npm' });
+    } else if (fs.existsSync(path.join(dir, 'bun.lockb'))) {
+      results.push({ name: '包管理器', status: 'info', message: 'bun' });
+    }
+
+    // node_modules
+    const nmDir = path.join(dir, 'node_modules');
+    if (fs.existsSync(nmDir) && fs.statSync(nmDir).isDirectory()) {
+      try {
+        const count = fs.readdirSync(nmDir).filter(f => !f.startsWith('.')).length;
+        results.push({ name: 'node_modules', status: 'ok', message: `${count} 个包` });
+      } catch {
+        results.push({ name: 'node_modules', status: 'ok', message: '已安装' });
+      }
+    } else if (fs.existsSync(path.join(dir, 'package.json'))) {
+      results.push({ name: 'node_modules', status: 'error', message: '未安装，需运行 npm install' });
+    }
+
+    // 依赖统计
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8'));
+      const deps = Object.keys(pkg.dependencies || {}).length;
+      const devDeps = Object.keys(pkg.devDependencies || {}).length;
+      if (deps + devDeps > 0) {
+        results.push({ name: '依赖', status: 'info', message: `${deps} 依赖, ${devDeps} 开发依赖` });
+      }
+    } catch { /* no package.json */ }
+
+    // 显示结果
+    console.log(`\n${C.dim}环境检查: ${dir}${C.reset}\n`);
+    const maxNameLen = Math.max(...results.map(r => r.name.length));
+    for (const r of results) {
+      const icon = statusIcon(r.status);
+      const color = statusColor(r.status);
+      console.log(`  ${color}${icon}${C.reset} ${r.name.padEnd(maxNameLen + 2)} ${r.message}`);
+    }
+    console.log('');
   }
 
   /** /token 命令：token 用量分析 */
