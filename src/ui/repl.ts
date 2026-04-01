@@ -17,6 +17,8 @@ import * as os from 'node:os';
 import * as child_process from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as net from 'node:net';
+import * as http from 'node:http';
+import * as https from 'node:https';
 import { QueryEngine } from '../services/query_engine.js';
 import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
@@ -328,7 +330,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -556,6 +558,7 @@ export class REPL {
             `    /deps       项目依赖分析（/deps [dir]）`,
             `    /changelog  Git 变更日志（/changelog [n]）`,
             `    /portcheck  端口占用检测（/portcheck 3000,8080）`,
+            `    /httptest   HTTP 请求测试（/httptest [method] url）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -883,6 +886,11 @@ export class REPL {
       case '/portcheck': {
         const arg = cmd.slice('/portcheck'.length).trim();
         this.handlePortcheck(arg);
+        break;
+      }
+      case '/httptest': {
+        const arg = cmd.slice('/httptest'.length).trim();
+        this.handleHttptest(arg);
         break;
       }
       case '/quit':
@@ -4447,6 +4455,140 @@ export class REPL {
       }
       console.log(`\n  ${C.dim}占用: ${openPorts.length}  空闲: ${closedPorts.length}  共: ${results.length}${C.reset}\n`);
     });
+  }
+
+  /** /httptest 命令：HTTP 请求测试 */
+  private handleHttptest(arg: string): void {
+    if (!arg.trim()) {
+      console.log(`${C.dim}用法: /httptest [GET|POST|...] <url> [-H "key: value"] [-d "body"]${C.reset}`);
+      return;
+    }
+
+    // 解析参数
+    const parts = arg.trim().split(/\s+/);
+    const METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']);
+    let method = 'GET';
+    if (METHODS.has(parts[0].toUpperCase())) {
+      method = parts[0].toUpperCase();
+      parts.shift();
+    }
+    if (parts.length === 0) {
+      console.log(`${C.error}缺少 URL${C.reset}`);
+      return;
+    }
+
+    let targetUrl = parts.shift()!;
+    if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
+      targetUrl = 'http://' + targetUrl;
+    }
+
+    const headers: Record<string, string> = {};
+    let body: string | null = null;
+
+    let i = 0;
+    while (i < parts.length) {
+      if (parts[i] === '-H' && i + 1 < parts.length) {
+        i++;
+        let hdr = parts[i];
+        if (hdr.startsWith('"')) {
+          while (!hdr.endsWith('"') && i + 1 < parts.length) { i++; hdr += ' ' + parts[i]; }
+          hdr = hdr.replace(/^"|"$/g, '');
+        }
+        const ci = hdr.indexOf(':');
+        if (ci > 0) headers[hdr.slice(0, ci).trim()] = hdr.slice(ci + 1).trim();
+      } else if (parts[i] === '-d' && i + 1 < parts.length) {
+        i++;
+        let bd = parts[i];
+        if (bd.startsWith('"')) {
+          while (!bd.endsWith('"') && i + 1 < parts.length) { i++; bd += ' ' + parts[i]; }
+          bd = bd.replace(/^"|"$/g, '');
+        }
+        body = bd;
+        if (method === 'GET') method = 'POST';
+      }
+      i++;
+    }
+
+    const startTime = Date.now();
+    const parsedUrl = new URL(targetUrl);
+    const isHttps = parsedUrl.protocol === 'https:';
+    const lib = isHttps ? https : http;
+
+    const reqOpts: http.RequestOptions = {
+      method,
+      hostname: parsedUrl.hostname,
+      port: parsedUrl.port || (isHttps ? 443 : 80),
+      path: parsedUrl.pathname + parsedUrl.search,
+      headers,
+      timeout: 10000,
+    };
+
+    if (body && !headers['Content-Type']) {
+      reqOpts.headers = { ...reqOpts.headers, 'Content-Type': 'application/json' };
+    }
+
+    console.log(`\n${C.dim}${method} ${targetUrl}${C.reset}`);
+
+    const req = lib.request(reqOpts, (res) => {
+      let data = '';
+      res.on('data', chunk => data += chunk);
+      res.on('end', () => {
+        const duration = Date.now() - startTime;
+        const STATUS_TEXTS: Record<number, string> = {
+          200: 'OK', 201: 'Created', 204: 'No Content',
+          301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified',
+          400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden',
+          404: 'Not Found', 500: 'Internal Server Error',
+        };
+        const statusText = STATUS_TEXTS[res.statusCode!] || '';
+        const code = res.statusCode!;
+        const color = code >= 500 ? '\x1b[31m' : code >= 400 ? '\x1b[33m' : code >= 300 ? '\x1b[36m' : '\x1b[32m';
+
+        console.log(`\n  ${color}${code} ${statusText}\x1b[0m  ${duration < 1000 ? duration + 'ms' : (duration / 1000).toFixed(2) + 's'}  ${data.length < 1024 ? data.length + ' B' : (data.length / 1024).toFixed(1) + ' KB'}`);
+
+        // 显示响应头
+        console.log(`\n  ${C.dim}响应头:${C.reset}`);
+        const importantHeaders = ['content-type', 'content-length', 'server', 'date', 'cache-control', 'set-cookie'];
+        for (const [key, val] of Object.entries(res.headers)) {
+          if (importantHeaders.includes(key)) {
+            console.log(`    ${key}: ${val}`);
+          }
+        }
+
+        // 显示响应体（截断）
+        if (data && method !== 'HEAD') {
+          console.log(`\n  ${C.dim}响应体:${C.reset}`);
+          // 尝试格式化 JSON
+          try {
+            const json = JSON.parse(data);
+            const formatted = JSON.stringify(json, null, 2);
+            const lines = formatted.split('\n');
+            for (const line of lines.slice(0, 20)) {
+              console.log(`    ${line}`);
+            }
+            if (lines.length > 20) console.log(`    ... (${lines.length - 20} 行省略)`);
+          } catch {
+            const preview = data.slice(0, 500);
+            console.log(`    ${preview}`);
+            if (data.length > 500) console.log(`    ... (${data.length} 字符)`);
+          }
+        }
+        console.log('');
+      });
+    });
+
+    req.on('error', (e: any) => {
+      const duration = Date.now() - startTime;
+      console.log(`\n  ${C.error}请求失败: ${e.message} (${duration}ms)${C.reset}\n`);
+    });
+
+    req.on('timeout', () => {
+      req.destroy();
+      console.log(`\n  ${C.error}请求超时 (10s)${C.reset}\n`);
+    });
+
+    if (body) req.write(body);
+    req.end();
   }
 
   /** /token 命令：token 用量分析 */
