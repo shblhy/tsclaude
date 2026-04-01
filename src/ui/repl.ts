@@ -280,6 +280,7 @@ export class REPL {
             `  /log      显示 git 提交历史（/log [n] [file]）`,
             `  /commit   快捷 git commit（/commit <message>）`,
             `  /branch   git 分支管理（/branch [-c|-d] [name]）`,
+            `  /stash    git stash 管理（/stash [list|pop|drop]）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -381,6 +382,11 @@ export class REPL {
       case '/branch': {
         const arg = cmd.slice('/branch'.length).trim();
         this.handleBranch(arg);
+        break;
+      }
+      case '/stash': {
+        const arg = cmd.slice('/stash'.length).trim();
+        this.handleStash(arg);
         break;
       }
       case '/quit':
@@ -1104,6 +1110,38 @@ export class REPL {
       console.log(`✓ 已切换到分支: ${arg}`);
     } catch (e: any) {
       console.log(`${C.error}切换分支失败: ${e.stderr || e.message}${C.reset}`);
+    }
+  }
+
+  /** /stash 命令：git stash 管理 */
+  private handleStash(arg: string): void {
+    try {
+      child_process.execSync('git rev-parse --git-dir', { cwd: this.config.cwd, stdio: 'ignore' });
+    } catch {
+      console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      return;
+    }
+
+    const opts = { cwd: this.config.cwd, encoding: 'utf-8' as const };
+
+    try {
+      if (!arg || arg === 'push') {
+        const result = child_process.execSync('git stash', opts).trim();
+        console.log(result || `${C.dim}无更改可暂存${C.reset}`);
+      } else if (arg === 'list') {
+        const result = child_process.execSync('git stash list', opts).trim();
+        console.log(result || `${C.dim}stash 为空${C.reset}`);
+      } else if (arg === 'pop') {
+        const result = child_process.execSync('git stash pop', opts).trim();
+        console.log(`${C.success}${result}${C.reset}`);
+      } else if (arg === 'drop') {
+        const result = child_process.execSync('git stash drop', opts).trim();
+        console.log(result);
+      } else {
+        console.log(`${C.error}用法: /stash [list|pop|drop]${C.reset}`);
+      }
+    } catch (e: any) {
+      console.log(`${C.error}git stash 失败: ${e.stderr?.toString() || e.message}${C.reset}`);
     }
   }
 
