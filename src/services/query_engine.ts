@@ -96,6 +96,10 @@ export class QueryEngine {
   onRetry?: (attempt: number, delay: number, error: any) => void;
   /** 固定上下文（pin） */
   private pinnedContext: string[] = [];
+  /** API 参数 */
+  private _temperature?: number;
+  private _topP?: number;
+  private _maxTokensOverride?: number;
 
   constructor(private config: Config, apiKey: string) {
     this.apiClient    = new APIClient(apiKey, config.baseUrl);
@@ -218,7 +222,9 @@ export class QueryEngine {
       system:   this.buildSystemPrompt(),
       messages: this.messages,
       tools:    this.toolRegistry.getSchema(),
-      maxTokens: this.getMaxTokens(),
+      maxTokens: this._maxTokensOverride ?? this.getMaxTokens(),
+      temperature: this._temperature,
+      topP: this._topP,
       onRetry: this.onRetry,
     })) {
       if (chunk.type === 'text' && chunk.text) {
@@ -373,6 +379,33 @@ export class QueryEngine {
   /** 清空所有固定上下文 */
   clearPins(): void {
     this.pinnedContext = [];
+  }
+
+  /** 设置 API 温度参数 */
+  setTemperature(value: number | undefined): void {
+    this._temperature = value;
+  }
+
+  getTemperature(): number | undefined {
+    return this._temperature;
+  }
+
+  /** 设置 top_p 参数 */
+  setTopP(value: number | undefined): void {
+    this._topP = value;
+  }
+
+  getTopP(): number | undefined {
+    return this._topP;
+  }
+
+  /** 设置 max_tokens 覆盖 */
+  setMaxTokensOverride(value: number | undefined): void {
+    this._maxTokensOverride = value;
+  }
+
+  getMaxTokensOverride(): number | undefined {
+    return this._maxTokensOverride;
   }
 
   /** 恢复对话历史 */

@@ -23,6 +23,8 @@ export interface StreamParams {
   messages: MessageParam[];
   tools:    Array<{ name: string; description: string; input_schema: object }>;
   maxTokens?: number;
+  temperature?: number;
+  topP?: number;
   onRetry?: (attempt: number, delay: number, error: any) => void;
 }
 
@@ -72,6 +74,8 @@ export class APIClient {
       system:     systemBlocks,
       messages:   params.messages,
       tools:      params.tools.length ? (params.tools as Anthropic.Tool[]) : undefined,
+      ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+      ...(params.topP !== undefined ? { top_p: params.topP } : {}),
     });
 
     // 实时 yield 文本 delta（流式渲染）

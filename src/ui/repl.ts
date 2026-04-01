@@ -1042,7 +1042,11 @@ export class REPL {
       console.log(`${C.dim}─── 运行时配置 ───${C.reset}`);
       for (const key of keys) {
         const stored = this.configStore.get(key);
-        const current = (this.config as unknown as Record<string, unknown>)[key];
+        let current: unknown;
+        if (key === 'temperature') current = this.engine.getTemperature() ?? '(默认)';
+        else if (key === 'top_p') current = this.engine.getTopP() ?? '(默认)';
+        else if (key === 'max_tokens') current = this.engine.getMaxTokensOverride() ?? '(自动)';
+        else current = (this.config as unknown as Record<string, unknown>)[key];
         const source = stored !== undefined ? '(已自定义)' : '(默认)';
         console.log(`  ${C.toolRo}${key}${C.reset} = ${current} ${C.dim}${source}${C.reset}`);
       }
@@ -1067,9 +1071,30 @@ export class REPL {
 
       this.configStore.setFromString(key, value);
       this.configStore.applyTo(this.config);
-      // 同步到 QueryEngine（model 需要特殊处理）
+      // 同步到 QueryEngine
       if (key === 'model') {
         this.engine.setModel(value);
+      } else if (key === 'temperature') {
+        const v = parseFloat(value);
+        if (isNaN(v) || v < 0 || v > 1) {
+          console.log(`${C.error}temperature 范围: 0-1${C.reset}`);
+          return;
+        }
+        this.engine.setTemperature(v);
+      } else if (key === 'top_p') {
+        const v = parseFloat(value);
+        if (isNaN(v) || v < 0 || v > 1) {
+          console.log(`${C.error}top_p 范围: 0-1${C.reset}`);
+          return;
+        }
+        this.engine.setTopP(v);
+      } else if (key === 'max_tokens') {
+        const v = parseInt(value, 10);
+        if (isNaN(v) || v < 1 || v > 128000) {
+          console.log(`${C.error}max_tokens 范围: 1-128000${C.reset}`);
+          return;
+        }
+        this.engine.setMaxTokensOverride(v);
       }
       const displayValue = this.configStore.get(key);
       console.log(`✓ ${key} = ${displayValue}`);
@@ -1083,6 +1108,10 @@ export class REPL {
         return;
       }
       if (this.configStore.remove(key)) {
+        // 同步重置到 QueryEngine
+        if (key === 'temperature') this.engine.setTemperature(undefined);
+        else if (key === 'top_p') this.engine.setTopP(undefined);
+        else if (key === 'max_tokens') this.engine.setMaxTokensOverride(undefined);
         console.log(`✓ ${key} 已恢复默认值`);
       } else {
         console.log(`${C.dim}${key} 未被自定义${C.reset}`);

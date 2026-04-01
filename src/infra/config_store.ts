@@ -15,6 +15,9 @@ const CONFIGURABLE_KEYS: Record<string, 'string' | 'number'> = {
   maxTurns:             'number',
   autoCompactThreshold: 'number',
   permissionMode:       'string',
+  temperature:          'number',
+  top_p:                'number',
+  max_tokens:           'number',
 };
 
 export class ConfigStore {
