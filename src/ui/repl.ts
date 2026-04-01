@@ -81,6 +81,7 @@ export class REPL {
   private timerRunning: boolean = false;
   private timerElapsed: number = 0;
   private timerLaps: Array<{ name: string; elapsed: number }> = [];
+  private profileTurns: Array<{ duration: number; toolCalls: string[] }> = [];
   private configStore: ConfigStore;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
@@ -198,7 +199,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -268,6 +269,7 @@ export class REPL {
       process.stdout.write(C.assist);
       let turnInputTokens = 0;
       let turnOutputTokens = 0;
+      const turnToolCalls: string[] = [];
       try {
         for await (const chunk of this.engine.submit(input)) {
           // 检查是否被取消
@@ -290,6 +292,7 @@ export class REPL {
             spinner.stop();
             process.stdout.write(C.reset);
             if (chunk.phase === 'start') {
+              turnToolCalls.push(chunk.toolName);
               const argSummary = this.summarizeArgs(chunk.toolName, chunk.args);
               const nameColor = READ_ONLY_TOOLS.has(chunk.toolName) ? C.toolRo : C.toolRw;
               process.stdout.write(`\n${nameColor}── ${chunk.toolName}${C.dim}(${argSummary})${C.reset}\n`);
@@ -317,6 +320,7 @@ export class REPL {
         const turnMs = Date.now() - turnStart;
         this.totalResponseMs += turnMs;
         this.turnCount++;
+        this.profileTurns.push({ duration: turnMs, toolCalls: turnToolCalls });
         process.stdout.write(C.reset + '\n');
         if (turnInputTokens > 0) {
           const turnTotal = turnInputTokens + turnOutputTokens;
@@ -396,6 +400,7 @@ export class REPL {
             `    /compare     文件对比（/compare <file1> <file2>）`,
             `    /snippet     代码片段管理（save/list/show/use/remove）`,
             `    /timer       会话计时器（start/stop/reset/lap）`,
+            `    /profile     会话性能分析（tools/slow）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -590,6 +595,11 @@ export class REPL {
       case '/timer': {
         const arg = cmd.slice('/timer'.length).trim();
         this.handleTimer(arg);
+        break;
+      }
+      case '/profile': {
+        const arg = cmd.slice('/profile'.length).trim();
+        this.handleProfile(arg);
         break;
       }
       case '/quit':
@@ -2172,6 +2182,67 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /timer [start|stop|reset|lap [name]]${C.reset}`);
+  }
+
+  /** /profile 命令：会话性能分析 */
+  private handleProfile(arg: string): void {
+    if (this.profileTurns.length === 0) {
+      console.log(`${C.dim}暂无性能数据（尚未进行对话）${C.reset}`);
+      return;
+    }
+
+    if (arg === 'tools') {
+      // 按工具分组统计
+      const map = new Map<string, number>();
+      for (const turn of this.profileTurns) {
+        for (const tool of turn.toolCalls) {
+          map.set(tool, (map.get(tool) || 0) + 1);
+        }
+      }
+      const sorted = [...map.entries()].sort((a, b) => b[1] - a[1]);
+      if (sorted.length === 0) {
+        console.log(`${C.dim}本次会话尚未使用工具${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}工具调用统计：${C.reset}`);
+      for (const [name, count] of sorted) {
+        const bar = '█'.repeat(Math.min(count, 30));
+        console.log(`  ${name.padEnd(16)} ${String(count).padStart(3)} ${C.toolRo}${bar}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg === 'slow') {
+      // 最慢的5次响应
+      const sorted = this.profileTurns
+        .map((t, i) => ({ index: i + 1, ...t }))
+        .sort((a, b) => b.duration - a.duration)
+        .slice(0, 5);
+      console.log(`${C.dim}最慢响应 Top 5：${C.reset}`);
+      for (const t of sorted) {
+        const timeStr = t.duration < 1000 ? `${t.duration}ms` : `${(t.duration / 1000).toFixed(1)}s`;
+        const tools = t.toolCalls.length > 0 ? ` [${t.toolCalls.join(', ')}]` : '';
+        console.log(`  #${String(t.index).padStart(3)} — ${timeStr}${C.dim}${tools}${C.reset}`);
+      }
+      return;
+    }
+
+    // 默认：汇总
+    const totalMs = this.profileTurns.reduce((s, t) => s + t.duration, 0);
+    const avgMs = Math.round(totalMs / this.profileTurns.length);
+    const totalTools = this.profileTurns.reduce((s, t) => s + t.toolCalls.length, 0);
+    const maxMs = Math.max(...this.profileTurns.map(t => t.duration));
+    const minMs = Math.min(...this.profileTurns.map(t => t.duration));
+
+    const fmt = (ms: number) => ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+
+    console.log(`${C.dim}会话性能分析：${C.reset}`);
+    console.log(`  轮次总数    ${this.profileTurns.length}`);
+    console.log(`  总响应时间  ${fmt(totalMs)}`);
+    console.log(`  平均响应    ${fmt(avgMs)}`);
+    console.log(`  最快 / 最慢 ${fmt(minMs)} / ${fmt(maxMs)}`);
+    console.log(`  工具调用    ${totalTools} 次`);
+    console.log(`${C.dim}提示: /profile tools 查看工具统计, /profile slow 查看最慢响应${C.reset}`);
   }
 
   /** /token 命令：token 用量分析 */
