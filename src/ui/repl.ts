@@ -121,7 +121,7 @@ export class REPL {
       process.exit(0);
     });
 
-    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 退出，行尾 \\ 续行${C.reset}\n`);
+    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 退出，行尾 \\ 或 { 或 """ 多行输入${C.reset}\n`);
 
     // REPL 主循环（对应 Claude Code 的 useREPLInput hook）
     while (true) {
@@ -604,23 +604,56 @@ export class REPL {
     };
   }
 
-  /** 多行输入：行尾 \\ 续行 */
+  /** 多行输入：行尾 \\ 续行，或 { / """ 自动进入多行模式 */
   private async readMultiline(rl: readline.Interface): Promise<string> {
     const lines: string[] = [];
     let prompt = C.prompt;
 
-    while (true) {
-      const line = await question(rl, prompt);
-      if (line.endsWith('\\')) {
-        lines.push(line.slice(0, -1));
-        prompt = `${C.dim}… ${C.reset}`;
-      } else {
+    const firstLine = await question(rl, prompt);
+
+    // 检测多行模式触发符
+    const trimmed = firstLine.trimEnd();
+    if (trimmed.endsWith('{')) {
+      // { 模式：直到单独一行 } 结束
+      lines.push(firstLine);
+      prompt = `${C.dim}… ${C.reset}`;
+      while (true) {
+        const line = await question(rl, prompt);
         lines.push(line);
-        break;
+        if (line.trim() === '}') break;
       }
+      return lines.join('\n');
     }
 
-    return lines.join('\n');
+    if (trimmed === '"""' || trimmed.endsWith('"""')) {
+      // """ 模式：直到再次输入 """ 结束
+      lines.push(firstLine);
+      prompt = `${C.dim}… ${C.reset}`;
+      while (true) {
+        const line = await question(rl, prompt);
+        lines.push(line);
+        if (line.trim() === '"""') break;
+      }
+      return lines.join('\n');
+    }
+
+    // 传统反斜杠续行
+    if (firstLine.endsWith('\\')) {
+      lines.push(firstLine.slice(0, -1));
+      prompt = `${C.dim}… ${C.reset}`;
+      while (true) {
+        const line = await question(rl, prompt);
+        if (line.endsWith('\\')) {
+          lines.push(line.slice(0, -1));
+        } else {
+          lines.push(line);
+          break;
+        }
+      }
+      return lines.join('\n');
+    }
+
+    return firstLine;
   }
 
   /** 工具调用参数摘要 */
