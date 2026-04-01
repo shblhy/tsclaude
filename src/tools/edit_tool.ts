@@ -26,9 +26,12 @@ export class EditTool implements Tool {
   isConcurrencySafe(): boolean { return true; }
 
   describeAction(input: Record<string, unknown>): string {
-    const fp = String(input['file_path'] || '').split('/').slice(-2).join('/');
-    const old = String(input['old_string'] || '').slice(0, 40).replace(/\n/g, '\\n');
-    return `编辑 ${fp}（替换 "${old}..."）`;
+    const filePath = String(input['file_path'] || '');
+    const fp = filePath.split('/').slice(-2).join('/');
+    const oldStr = String(input['old_string'] || '');
+    const newStr = String(input['new_string'] || '');
+    const diff = simpleUnifiedDiff(fp, oldStr, newStr);
+    return `编辑 ${fp}\n${diff}`;
   }
 
   execute(input: Record<string, unknown>): ToolResult {
@@ -94,4 +97,57 @@ function countOccurrences(text: string, search: string): number {
     pos += search.length;
   }
   return count;
+}
+
+/** 生成简单的 unified diff 格式（纯字符串操作，无外部依赖） */
+export function simpleUnifiedDiff(fileName: string, oldStr: string, newStr: string): string {
+  const oldLines = oldStr.split('\n');
+  const newLines = newStr.split('\n');
+
+  const lines: string[] = [
+    `--- a/${fileName}`,
+    `+++ b/${fileName}`,
+    `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+  ];
+
+  // 找公共前缀行数
+  let commonPrefix = 0;
+  while (commonPrefix < oldLines.length && commonPrefix < newLines.length
+    && oldLines[commonPrefix] === newLines[commonPrefix]) {
+    commonPrefix++;
+  }
+
+  // 找公共后缀行数
+  let commonSuffix = 0;
+  while (commonSuffix < oldLines.length - commonPrefix
+    && commonSuffix < newLines.length - commonPrefix
+    && oldLines[oldLines.length - 1 - commonSuffix] === newLines[newLines.length - 1 - commonSuffix]) {
+    commonSuffix++;
+  }
+
+  // 上下文行（最多显示 2 行前缀上下文）
+  const ctxStart = Math.max(0, commonPrefix - 2);
+  for (let i = ctxStart; i < commonPrefix; i++) {
+    lines.push(` ${oldLines[i]}`);
+  }
+
+  // 删除的行
+  const oldEnd = oldLines.length - commonSuffix;
+  for (let i = commonPrefix; i < oldEnd; i++) {
+    lines.push(`-${oldLines[i]}`);
+  }
+
+  // 新增的行
+  const newEnd = newLines.length - commonSuffix;
+  for (let i = commonPrefix; i < newEnd; i++) {
+    lines.push(`+${newLines[i]}`);
+  }
+
+  // 后缀上下文（最多 2 行）
+  const suffixCtx = Math.min(commonSuffix, 2);
+  for (let i = 0; i < suffixCtx; i++) {
+    lines.push(` ${oldLines[oldEnd + i]}`);
+  }
+
+  return lines.join('\n');
 }
