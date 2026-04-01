@@ -31,6 +31,7 @@ program
   .option('--no-tools',      '禁用所有工具（纯对话模式）')
   .option('-p, --print <prompt>', '非交互模式：执行单个 prompt 后退出')
   .option('-o, --output <file>',  '将 -p 模式的输出写入文件')
+  .option('-d, --dir <path>',     '指定工作目录')
   .option('-c, --continue',       '恢复上次会话继续对话')
   .parse();
 
@@ -39,6 +40,7 @@ const opts = program.opts<{
   tools:     boolean;
   print?:    string;
   output?:   string;
+  dir?:      string;
   continue?: boolean;
 }>();
 
@@ -64,6 +66,16 @@ async function main() {
   // 命令行参数覆盖配置（最高优先级）
   if (opts.model)  config.model   = opts.model;
   if (!opts.tools) config.noTools = true;
+  if (opts.dir) {
+    const dirPath = require('path').resolve(opts.dir);
+    if (require('fs').existsSync(dirPath)) {
+      config.cwd = dirPath;
+      process.chdir(dirPath);
+    } else {
+      console.error(`错误：目录不存在: ${dirPath}`);
+      process.exit(1);
+    }
+  }
 
   const apiKey = getApiKey();
   if (!apiKey) {

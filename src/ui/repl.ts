@@ -183,7 +183,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -221,8 +221,15 @@ export class REPL {
       this.inputHistory.add(input);
       this.inputHistory.save();
 
+      // ! 前缀快捷执行 shell 命令（类似 Python REPL）
+      if (input.startsWith('!')) {
+        this.handleShell(input.slice(1).trim());
+        continue;
+      }
+
       // 斜杠命令（对应 Claude Code 的 commands/ 目录）
       if (input.startsWith('/')) {
+
         // /retry 特殊处理：需要 undo + 重新提交
         if (input.trim() === '/retry') {
           const { removed, fullContent } = this.engine.undoLastTurn();
@@ -351,6 +358,7 @@ export class REPL {
             `    /model       查看或切换模型`,
             `    /config      运行时配置（list / set / reset）`,
             `    /alias       命令别名（add / list / remove）`,
+            `    /pin         固定上下文（/pin <text> / list / clear）`,
             `    /tools       列出所有可用工具`,
             `    /mcp         MCP 服务器管理`,
             `    /doctor      诊断环境配置`,
@@ -363,6 +371,7 @@ export class REPL {
             `    /env         显示环境信息`,
             `    /token       token 用量分析`,
             `    /rename      重命名文件（/rename <old> <new>）`,
+            `    /shell       执行 shell 命令（/shell <cmd> 或 !<cmd>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -504,6 +513,16 @@ export class REPL {
       case '/rename': {
         const arg = cmd.slice('/rename'.length).trim();
         this.handleRename(arg);
+        break;
+      }
+      case '/pin': {
+        const arg = cmd.slice('/pin'.length).trim();
+        this.handlePin(arg);
+        break;
+      }
+      case '/shell': {
+        const arg = cmd.slice('/shell'.length).trim();
+        this.handleShell(arg);
         break;
       }
       case '/quit':
@@ -1351,6 +1370,42 @@ export class REPL {
 
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
   /** /rename 命令：快捷重命名文件 */
+  /** /pin 命令：固定上下文到系统提示 */
+  private handlePin(arg: string): void {
+    if (!arg || arg === 'list') {
+      const pins = this.engine.getPins();
+      if (pins.length === 0) {
+        console.log(`${C.dim}无固定上下文。使用 /pin <text> 添加${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}固定上下文（${pins.length} 个，每轮附加到系统提示）：${C.reset}`);
+      for (let i = 0; i < pins.length; i++) {
+        console.log(`  ${C.toolRo}${i + 1}.${C.reset} ${pins[i]}`);
+      }
+      return;
+    }
+
+    if (arg === 'clear') {
+      this.engine.clearPins();
+      console.log('✓ 已清空所有固定上下文');
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const idx = parseInt(arg.slice(7).trim()) - 1;
+      if (this.engine.removePin(idx)) {
+        console.log(`✓ 已移除固定上下文 #${idx + 1}`);
+      } else {
+        console.log(`${C.error}无效序号${C.reset}`);
+      }
+      return;
+    }
+
+    // 默认：添加 pin
+    this.engine.addPin(arg);
+    console.log(`✓ 已固定: "${arg}"（将在每轮对话中附加到系统提示）`);
+  }
+
   private handleRename(arg: string): void {
     const parts = arg.split(/\s+/);
     if (parts.length < 2) {
@@ -1435,6 +1490,42 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /bookmark [save|load|remove|list] <name>${C.reset}`);
+  }
+
+  /** /shell 命令：快捷执行 shell 命令 */
+  private handleShell(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /shell <command> 或 !<command>${C.reset}`);
+      return;
+    }
+
+    const { execSync } = require('node:child_process') as typeof import('node:child_process');
+    try {
+      const result = execSync(arg, {
+        encoding: 'utf-8',
+        cwd: this.config.cwd,
+        timeout: 30_000,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const lines = result.split('\n');
+      const maxLines = 50;
+      if (lines.length > maxLines) {
+        console.log(lines.slice(0, maxLines).join('\n'));
+        console.log(`${C.dim}... 输出已截断（共 ${lines.length} 行，显示前 ${maxLines} 行）${C.reset}`);
+      } else {
+        if (result.trim()) console.log(result.trimEnd());
+      }
+    } catch (e: any) {
+      if (e.killed || e.signal === 'SIGTERM') {
+        console.log(`${C.error}命令超时（30 秒限制）${C.reset}`);
+      } else {
+        const stderr = e.stderr?.toString().trim();
+        const stdout = e.stdout?.toString().trim();
+        if (stderr) console.log(`${C.error}${stderr}${C.reset}`);
+        else if (stdout) console.log(stdout);
+        console.log(`${C.error}退出码: ${e.status}${C.reset}`);
+      }
+    }
   }
 
   /** /token 命令：token 用量分析 */

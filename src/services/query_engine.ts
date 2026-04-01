@@ -59,6 +59,8 @@ export class QueryEngine {
   private pendingPerms = new Map<string, 'once' | 'session' | 'deny'>();
   /** API 重试回调 */
   onRetry?: (attempt: number, delay: number, error: any) => void;
+  /** 固定上下文（pin） */
+  private pinnedContext: string[] = [];
 
   constructor(private config: Config, apiKey: string) {
     this.apiClient    = new APIClient(apiKey, config.baseUrl);
@@ -252,6 +254,9 @@ export class QueryEngine {
     if (claudeMd) {
       parts.push('', '# 项目指令（来自 CLAUDE.md）', claudeMd);
     }
+    if (this.pinnedContext.length > 0) {
+      parts.push('', '# 固定上下文（用户 /pin）', ...this.pinnedContext);
+    }
     return parts.join('\n');
   }
 
@@ -299,6 +304,28 @@ export class QueryEngine {
   addContext(text: string): void {
     this.messages.push({ role: 'user', content: `[上下文信息]\n${text}` });
     this.messages.push({ role: 'assistant', content: '已收到上下文信息。' });
+  }
+
+  /** 添加固定上下文 */
+  addPin(text: string): void {
+    this.pinnedContext.push(text);
+  }
+
+  /** 获取所有固定上下文 */
+  getPins(): string[] {
+    return [...this.pinnedContext];
+  }
+
+  /** 移除指定固定上下文 */
+  removePin(index: number): boolean {
+    if (index < 0 || index >= this.pinnedContext.length) return false;
+    this.pinnedContext.splice(index, 1);
+    return true;
+  }
+
+  /** 清空所有固定上下文 */
+  clearPins(): void {
+    this.pinnedContext = [];
   }
 
   /** 恢复对话历史 */

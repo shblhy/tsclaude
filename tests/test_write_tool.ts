@@ -77,7 +77,7 @@ function assert(name: string, condition: boolean, detail?: string) {
 {
   const fp = path.join(tmpDir, 'desc-new.txt');
   const desc = tool.describeAction!({ file_path: fp, content: 'line1\nline2' });
-  assert('描述新文件-含创建', desc.includes('创建'));
+  assert('描述新文件-含创建', desc.includes('新建文件'));
   assert('描述新文件-含行数', desc.includes('2'));
 }
 
