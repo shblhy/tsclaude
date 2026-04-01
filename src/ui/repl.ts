@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -543,6 +543,8 @@ export class REPL {
             `    /size       文件/目录大小分析（/size [path]）`,
             `    /dupfind    查找重复文件（/dupfind [path]）`,
             `    /wc         文件统计（行/词/字符）（/wc <file|dir>）`,
+            `    /head       查看文件头部（/head [N] <file>）`,
+            `    /tail       查看文件尾部（/tail [N] <file>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -812,6 +814,16 @@ export class REPL {
       case '/wc': {
         const arg = cmd.slice('/wc'.length).trim();
         this.handleWc(arg);
+        break;
+      }
+      case '/head': {
+        const arg = cmd.slice('/head'.length).trim();
+        this.handleHeadTail(arg, 'head');
+        break;
+      }
+      case '/tail': {
+        const arg = cmd.slice('/tail'.length).trim();
+        this.handleHeadTail(arg, 'tail');
         break;
       }
       case '/quit':
@@ -3459,6 +3471,68 @@ export class REPL {
 
     console.log(`  ${'─'.repeat(maxNameLen)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(10)}`);
     console.log(`  ${'合计'.padEnd(maxNameLen)}  ${String(totalLines).padStart(8)}  ${String(totalWords).padStart(8)}  ${String(totalChars).padStart(10)}`);
+    console.log('');
+  }
+
+  /** /head /tail 命令：查看文件头部或尾部 */
+  private handleHeadTail(arg: string, mode: 'head' | 'tail'): void {
+    if (!arg) {
+      console.log(`${C.dim}用法: /${mode} [N] <file>  （默认 10 行）${C.reset}`);
+      return;
+    }
+
+    // 解析参数
+    const parts = arg.trim().split(/\s+/);
+    let n = 10;
+    let filePath: string;
+
+    if (parts.length >= 2 && /^\d+$/.test(parts[0])) {
+      n = parseInt(parts[0], 10);
+      filePath = parts.slice(1).join(' ');
+    } else {
+      filePath = parts.join(' ');
+    }
+
+    filePath = path.isAbsolute(filePath) ? filePath : path.resolve(this.config.cwd, filePath);
+
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${filePath}${C.reset}`);
+      return;
+    }
+
+    let content: string;
+    try {
+      content = fs.readFileSync(filePath, 'utf-8');
+    } catch {
+      console.log(`${C.error}无法读取文件${C.reset}`);
+      return;
+    }
+
+    const allLines = content.split('\n');
+    // 去除文件末尾空行
+    if (allLines.length > 0 && allLines[allLines.length - 1] === '') {
+      allLines.pop();
+    }
+
+    let selectedLines: string[];
+    let startLineNum: number;
+
+    if (mode === 'head') {
+      selectedLines = allLines.slice(0, n);
+      startLineNum = 1;
+    } else {
+      selectedLines = allLines.slice(-n);
+      startLineNum = Math.max(1, allLines.length - n + 1);
+    }
+
+    console.log(`\n${C.dim}${path.basename(filePath)} (${mode} ${n} 行, 共 ${allLines.length} 行):${C.reset}\n`);
+
+    // 添加行号
+    const maxWidth = String(startLineNum + selectedLines.length - 1).length;
+    for (let i = 0; i < selectedLines.length; i++) {
+      const num = String(startLineNum + i).padStart(maxWidth);
+      console.log(`  ${C.dim}${num}${C.reset} │ ${selectedLines[i]}`);
+    }
     console.log('');
   }
 
