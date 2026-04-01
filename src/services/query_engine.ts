@@ -157,6 +157,38 @@ export class QueryEngine {
     this.messages = [];
   }
 
+  /** 压缩对话：清空历史，插入一条摘要作为上下文 */
+  compact(): { beforeCount: number; afterCount: number } {
+    const beforeCount = this.messages.length;
+    if (beforeCount === 0) {
+      return { beforeCount: 0, afterCount: 0 };
+    }
+
+    // 提取最后一条助手回复作为保留上下文
+    let lastAssistant = '';
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const msg = this.messages[i];
+      if (msg.role === 'assistant' && typeof msg.content === 'string') {
+        lastAssistant = msg.content.slice(0, 500);
+        break;
+      }
+    }
+
+    this.messages = [];
+    if (lastAssistant) {
+      this.messages.push({
+        role: 'user',
+        content: `[对话已压缩] 之前的对话摘要：上一轮助手回复要点 — ${lastAssistant}`,
+      });
+      this.messages.push({
+        role: 'assistant',
+        content: '好的，我已了解之前的上下文。请继续。',
+      });
+    }
+
+    return { beforeCount, afterCount: this.messages.length };
+  }
+
   /** UI 层在用户做出权限决策后调用此方法填入结果 */
   resolvePermission(id: string, decision: 'once' | 'session' | 'deny'): void {
     this.pendingPerms.set(id, decision);

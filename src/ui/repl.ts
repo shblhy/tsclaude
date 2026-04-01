@@ -100,7 +100,7 @@ export class REPL {
             `${C.dim}可用命令：${C.reset}`,
             `  /help     显示此帮助`,
             `  /clear    清空对话历史`,
-            `  /history  查看消息列表`,
+            `  /compact  压缩对话历史（保留摘要）`,
             `  /quit     退出`,
           ].join('\n'),
         );
@@ -109,12 +109,27 @@ export class REPL {
         this.engine.clearHistory();
         console.log('✓ 会话已清空');
         break;
+      case '/compact':
+        this.compact();
+        break;
       case '/quit':
         rl.close();
         process.exit(0);
         break;
       default:
         console.log(`${C.error}未知命令: ${cmd}${C.reset}`);
+    }
+  }
+
+  /**
+   * /compact 命令：压缩对话历史
+   */
+  private compact(): void {
+    const { beforeCount, afterCount } = this.engine.compact();
+    if (beforeCount === 0) {
+      console.log(`${C.dim}对话为空，无需压缩${C.reset}`);
+    } else {
+      console.log(`✓ 已压缩：${beforeCount} 条消息 → ${afterCount} 条`);
     }
   }
 
