@@ -30,6 +30,7 @@ program
   .option('--model <model>', '指定模型（如 claude-sonnet-4-6）')
   .option('--no-tools',      '禁用所有工具（纯对话模式）')
   .option('-p, --print <prompt>', '非交互模式：执行单个 prompt 后退出')
+  .option('-o, --output <file>',  '将 -p 模式的输出写入文件')
   .option('-c, --continue',       '恢复上次会话继续对话')
   .parse();
 
@@ -37,6 +38,7 @@ const opts = program.opts<{
   model?:    string;
   tools:     boolean;
   print?:    string;
+  output?:   string;
   continue?: boolean;
 }>();
 
@@ -83,12 +85,26 @@ async function main() {
       }
     }
 
+    const chunks: string[] = [];
     for await (const chunk of engine.submit(prompt)) {
       if (typeof chunk === 'string') {
-        process.stdout.write(chunk);
+        if (opts.output) {
+          chunks.push(chunk);
+        } else {
+          process.stdout.write(chunk);
+        }
       }
     }
-    process.stdout.write('\n');
+
+    if (opts.output) {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const fullPath = path.isAbsolute(opts.output) ? opts.output : path.join(process.cwd(), opts.output);
+      fs.writeFileSync(fullPath, chunks.join('') + '\n', 'utf-8');
+      console.error(`✓ 输出已写入: ${fullPath}`);
+    } else {
+      process.stdout.write('\n');
+    }
     process.exit(0);
   }
 
