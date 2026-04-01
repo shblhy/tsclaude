@@ -78,6 +78,7 @@ export class REPL {
 
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
+  private prevDir: string = '';
   private totalCacheReadTokens = 0;
   private apiCallCount = 0;
   private totalResponseMs   = 0;
@@ -186,7 +187,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -376,6 +377,7 @@ export class REPL {
             `    /rename      重命名文件（/rename <old> <new>）`,
             `    /shell       执行 shell 命令（/shell <cmd> 或 !<cmd>）`,
             `    /template    提示词模板（save/use/list/remove）`,
+            `    /cd          切换工作目录（/cd <path>，/cd - 返回上次）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -532,6 +534,11 @@ export class REPL {
       case '/template': {
         const arg = cmd.slice('/template'.length).trim();
         this.handleTemplate(arg);
+        break;
+      }
+      case '/cd': {
+        const arg = cmd.slice('/cd'.length).trim();
+        this.handleCd(arg);
         break;
       }
       case '/quit':
@@ -1593,6 +1600,50 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /template [save|use|list|remove] <name> [text]${C.reset}`);
+  }
+
+  /** /cd 命令：切换工作目录 */
+  private handleCd(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}当前目录: ${this.config.cwd}${C.reset}`);
+      return;
+    }
+
+    let targetDir = arg;
+
+    // cd - : 返回上一个目录
+    if (targetDir === '-') {
+      if (!this.prevDir) {
+        console.log(`${C.error}无上一个目录记录${C.reset}`);
+        return;
+      }
+      targetDir = this.prevDir;
+    }
+
+    // ~ 展开
+    if (targetDir.startsWith('~')) {
+      targetDir = path.join(os.homedir(), targetDir.slice(1));
+    }
+
+    // 解析相对路径
+    if (!path.isAbsolute(targetDir)) {
+      targetDir = path.resolve(this.config.cwd, targetDir);
+    }
+
+    if (!fs.existsSync(targetDir)) {
+      console.log(`${C.error}目录不存在: ${targetDir}${C.reset}`);
+      return;
+    }
+
+    if (!fs.statSync(targetDir).isDirectory()) {
+      console.log(`${C.error}不是目录: ${targetDir}${C.reset}`);
+      return;
+    }
+
+    this.prevDir = this.config.cwd;
+    this.config.cwd = targetDir;
+    process.chdir(targetDir);
+    console.log(`${C.dim}→ ${targetDir}${C.reset}`);
   }
 
   /** /token 命令：token 用量分析 */
