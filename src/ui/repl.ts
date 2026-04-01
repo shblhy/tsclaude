@@ -76,6 +76,24 @@ export class REPL {
     }
   }
 
+  /** 优雅退出：保存会话、断开 MCP、保存历史 */
+  private shutdown(): void {
+    console.log('\n再见！');
+    // 保存当前会话
+    try {
+      const msgs = this.engine.getMessages();
+      if (msgs.length > 0) {
+        this.sessionStore.save(msgs);
+      }
+    } catch { /* ignore */ }
+    // 断开所有 MCP 连接
+    for (const client of this.mcpClients) {
+      try { client.disconnect(); } catch { /* ignore */ }
+    }
+    // 保存输入历史
+    try { this.inputHistory.save(); } catch { /* ignore */ }
+  }
+
   /** --continue 模式：启动前自动恢复最近会话 */
   autoResume(): void {
     const latest = this.sessionStore.loadLatest();
@@ -98,7 +116,7 @@ export class REPL {
 
     // 处理 Ctrl+C
     rl.on('SIGINT', () => {
-      console.log('\n再见！');
+      this.shutdown();
       rl.close();
       process.exit(0);
     });
@@ -252,6 +270,7 @@ export class REPL {
         break;
       }
       case '/quit':
+        this.shutdown();
         rl.close();
         process.exit(0);
         break;
