@@ -41,7 +41,7 @@ export class REPL {
   private engine: QueryEngine;
   private sessionStore: SessionStore;
   private inputHistory: InputHistory;
-  private mcpClients: McpClient[] = [];
+  private mcpClients = new Map<string, McpClient>();
   private config: Config;
 
   private totalInputTokens  = 0;
@@ -66,7 +66,7 @@ export class REPL {
       try {
         const client = new McpClient(name);
         await client.connect(cfg.command, cfg.args ?? [], cfg.env);
-        this.mcpClients.push(client);
+        this.mcpClients.set(name, client);
         const adapters = client.getTools().map(t => new McpToolAdapter(client, name, t));
         registry.registerAll(adapters as any);
         console.log(`${C.dim}✓ MCP ${name}: ${adapters.length} 个工具${C.reset}`);
@@ -87,7 +87,7 @@ export class REPL {
       }
     } catch { /* ignore */ }
     // 断开所有 MCP 连接
-    for (const client of this.mcpClients) {
+    for (const client of this.mcpClients.values()) {
       try { client.disconnect(); } catch { /* ignore */ }
     }
     // 保存输入历史
@@ -141,7 +141,7 @@ export class REPL {
 
       // 斜杠命令（对应 Claude Code 的 commands/ 目录）
       if (input.startsWith('/')) {
-        this.handleCommand(input, rl);
+        await this.handleCommand(input, rl);
         continue;
       }
 
@@ -209,7 +209,7 @@ export class REPL {
   }
 
   // 内置斜杠命令处理（对应 Claude Code 的 /help /clear 等 commands）
-  private handleCommand(cmd: string, rl: readline.Interface): void {
+  private async handleCommand(cmd: string, rl: readline.Interface): Promise<void> {
     const [name] = cmd.split(' ');
     switch (name) {
       case '/help':
@@ -225,6 +225,7 @@ export class REPL {
             `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
             `  /cost     显示 token 用量和预估费用`,
             `  /status   显示当前会话状态`,
+            `  /mcp     MCP 服务器管理（/mcp list, /mcp connect <name> <cmd>）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -267,6 +268,11 @@ export class REPL {
       case '/export': {
         const arg = cmd.slice('/export'.length).trim();
         this.exportHistory(arg);
+        break;
+      }
+      case '/mcp': {
+        const arg = cmd.slice('/mcp'.length).trim();
+        await this.handleMcp(arg);
         break;
       }
       case '/quit':
@@ -354,7 +360,7 @@ export class REPL {
     const model = this.engine.getModel();
     const msgs = this.engine.getMessages();
     const toolNames = this.engine.getToolRegistry().names();
-    const mcpCount = this.mcpClients.length;
+    const mcpCount = this.mcpClients.size;
     const sessionInfo = this.sessionStore.info();
 
     console.log(
@@ -401,6 +407,53 @@ export class REPL {
       console.log(`  ${C.dim}${s.id}${C.reset}  ${time}  ${s.messageCount}条  ${preview}`);
     }
     console.log(`${C.dim}使用 /sessions load <id> 加载指定会话${C.reset}`);
+  }
+
+  /** /mcp 命令：管理 MCP 服务器连接 */
+  private async handleMcp(arg: string): Promise<void> {
+    if (!arg || arg === 'list') {
+      // /mcp list
+      if (this.mcpClients.size === 0) {
+        console.log(`${C.dim}无已连接的 MCP 服务器${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}已连接的 MCP 服务器（${this.mcpClients.size} 个）：${C.reset}`);
+      const registry = this.engine.getToolRegistry();
+      for (const [name, client] of this.mcpClients) {
+        const tools = client.getTools();
+        const toolNames = tools.map(t => t.name).join(', ');
+        console.log(`  ${C.toolRo}${name}${C.reset}  ${tools.length} 个工具: ${C.dim}${toolNames}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('connect ')) {
+      // /mcp connect <server-name> <command> [args...]
+      const parts = arg.slice('connect '.length).trim().split(/\s+/);
+      if (parts.length < 2) {
+        console.log(`${C.error}用法: /mcp connect <server-name> <command> [args...]${C.reset}`);
+        return;
+      }
+      const [serverName, command, ...cmdArgs] = parts;
+      if (this.mcpClients.has(serverName)) {
+        console.log(`${C.error}MCP 服务器 ${serverName} 已连接${C.reset}`);
+        return;
+      }
+
+      try {
+        const client = new McpClient(serverName);
+        await client.connect(command, cmdArgs);
+        this.mcpClients.set(serverName, client);
+        const adapters = client.getTools().map(t => new McpToolAdapter(client, serverName, t));
+        this.engine.getToolRegistry().registerAll(adapters as any);
+        console.log(`✓ MCP ${serverName}: ${adapters.length} 个工具已注册`);
+      } catch (e: any) {
+        console.log(`${C.error}✗ MCP ${serverName} 连接失败: ${e.message}${C.reset}`);
+      }
+      return;
+    }
+
+    console.log(`${C.error}用法: /mcp list 或 /mcp connect <server-name> <command> [args...]${C.reset}`);
   }
 
   /** 等待指示器（旋转动画） */
