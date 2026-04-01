@@ -260,6 +260,7 @@ export class REPL {
             `  /context  将文件内容添加到对话上下文（/context <file>）`,
             `  /undo     撤销最后一轮对话`,
             `  /retry    重新发送最后一条消息`,
+            `  /doctor   诊断环境配置`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -344,6 +345,9 @@ export class REPL {
       }
       case '/undo':
         this.handleUndo();
+        break;
+      case '/doctor':
+        this.handleDoctor();
         break;
       case '/quit':
         this.shutdown();
@@ -821,6 +825,83 @@ export class REPL {
     console.log(`✓ 已撤销 ${removed} 条消息`);
     if (preview) {
       console.log(`${C.dim}  撤销的用户消息: ${preview}${C.reset}`);
+    }
+  }
+
+  /** /doctor 命令：诊断环境配置 */
+  private handleDoctor(): void {
+    const diag: Array<{ name: string; icon: string; detail: string }> = [];
+
+    // Node.js 版本
+    const nodeVer = process.version;
+    const nodeMajor = parseInt(nodeVer.slice(1));
+    diag.push({
+      name: 'Node.js',
+      icon: nodeMajor >= 18 ? '✓' : '✗',
+      detail: `${nodeVer}${nodeMajor < 18 ? ' (需要 >= 18)' : ''}`,
+    });
+
+    // git
+    try {
+      const gitVer = child_process.execSync('git --version', { encoding: 'utf-8' }).trim();
+      diag.push({ name: 'git', icon: '✓', detail: gitVer.replace('git version ', '') });
+    } catch {
+      diag.push({ name: 'git', icon: '✗', detail: '未安装' });
+    }
+
+    // API Key
+    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    if (apiKey && apiKey.length > 0) {
+      diag.push({ name: 'API Key', icon: '✓', detail: `已设置 (${apiKey.slice(0, 8)}...)` });
+    } else {
+      diag.push({ name: 'API Key', icon: '✗', detail: '未设置 ANTHROPIC_API_KEY' });
+    }
+
+    // 模型
+    diag.push({ name: '模型', icon: '✓', detail: this.engine.getModel() });
+
+    // Git 仓库
+    try {
+      child_process.execSync('git rev-parse --git-dir', { cwd: this.config.cwd, stdio: 'ignore' });
+      const branch = child_process.execSync('git rev-parse --abbrev-ref HEAD', {
+        cwd: this.config.cwd, encoding: 'utf-8',
+      }).trim();
+      diag.push({ name: 'Git 仓库', icon: '✓', detail: `分支 ${branch}` });
+    } catch {
+      diag.push({ name: 'Git 仓库', icon: '⚠', detail: '当前目录不是 git 仓库' });
+    }
+
+    // 配置目录
+    const configDir = path.join(process.env['HOME'] || '/tmp', '.tsclaude');
+    const configFiles = ['settings.json', 'config.json', 'aliases.json', 'history.txt'];
+    const existing = configFiles.filter(f => fs.existsSync(path.join(configDir, f)));
+    diag.push({
+      name: '配置目录',
+      icon: fs.existsSync(configDir) ? '✓' : '⚠',
+      detail: `${configDir} (${existing.length}/${configFiles.length} 文件)`,
+    });
+
+    // MCP 服务器
+    const mcpCount = this.mcpClients.size;
+    diag.push({
+      name: 'MCP 服务器',
+      icon: mcpCount > 0 ? '✓' : '⚠',
+      detail: `${mcpCount} 个已连接`,
+    });
+
+    // 工具数
+    const toolCount = this.engine.getToolRegistry().names().length;
+    diag.push({ name: '工具', icon: '✓', detail: `${toolCount} 个可用` });
+
+    // 平台
+    const os = require('node:os');
+    diag.push({ name: '平台', icon: '✓', detail: `${os.platform()} ${os.arch()} ${os.release()}` });
+
+    // 输出
+    console.log(`${C.dim}─── 环境诊断 ───${C.reset}`);
+    for (const d of diag) {
+      const color = d.icon === '✓' ? C.success : d.icon === '✗' ? C.error : C.warn;
+      console.log(`  ${color}${d.icon}${C.reset} ${d.name}: ${d.detail}`);
     }
   }
 
