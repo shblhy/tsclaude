@@ -25,8 +25,19 @@ export class UsageInfo {
   ) {}
 }
 
-/** yield 类型：文本字符串 或 权限请求 或 token 用量 */
-export type QueryChunk = string | PermissionRequest | UsageInfo;
+/** 工具调用信息（通知 UI 层显示） */
+export class ToolCallInfo {
+  constructor(
+    public readonly toolName: string,
+    public readonly args: Record<string, unknown>,
+    public readonly phase: 'start' | 'end',
+    public readonly result?: string,
+    public readonly isError?: boolean,
+  ) {}
+}
+
+/** yield 类型：文本字符串 或 权限请求 或 token 用量 或 工具调用信息 */
+export type QueryChunk = string | PermissionRequest | UsageInfo | ToolCallInfo;
 
 export class QueryEngine {
   private apiClient:    APIClient;
@@ -147,7 +158,10 @@ export class QueryEngine {
       }
     }
 
-    return tool.execute(input);
+    yield new ToolCallInfo(name, input, 'start');
+    const result = tool.execute(input);
+    yield new ToolCallInfo(name, input, 'end', result.content, result.isError);
+    return result;
   }
 
   private buildSystemPrompt(): string {

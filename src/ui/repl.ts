@@ -12,7 +12,7 @@
  */
 import * as readline from 'node:readline';
 import { QueryEngine } from '../services/query_engine.js';
-import { UsageInfo } from '../services/query_engine.js';
+import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
 import { SessionStore } from '../services/session_store.js';
 import type { Config } from '../infra/config.js';
@@ -86,6 +86,20 @@ export class REPL {
           } else if (chunk instanceof UsageInfo) {
             this.totalInputTokens  += chunk.inputTokens;
             this.totalOutputTokens += chunk.outputTokens;
+          } else if (chunk instanceof ToolCallInfo) {
+            process.stdout.write(C.reset);
+            if (chunk.phase === 'start') {
+              const argSummary = this.summarizeArgs(chunk.toolName, chunk.args);
+              process.stdout.write(`\n${C.dim}── ${chunk.toolName}(${argSummary})${C.reset}\n`);
+            } else if (chunk.phase === 'end') {
+              const preview = (chunk.result || '').split('\n').slice(0, 3).join('\n');
+              if (chunk.isError) {
+                process.stdout.write(`${C.error}${preview}${C.reset}\n`);
+              } else if (preview) {
+                process.stdout.write(`${C.dim}${preview}${C.reset}\n`);
+              }
+            }
+            process.stdout.write(C.assist);
           } else {
             process.stdout.write(chunk);
           }
@@ -171,6 +185,24 @@ export class REPL {
     }
     this.engine.restoreMessages(messages);
     console.log(`✓ 已恢复会话（${info.messageCount} 条消息，${info.timestamp}）`);
+  }
+
+  /** 工具调用参数摘要 */
+  private summarizeArgs(toolName: string, args: Record<string, unknown>): string {
+    switch (toolName) {
+      case 'Read':
+      case 'Write':
+      case 'Edit':
+        return String(args['file_path'] || '').split('/').slice(-2).join('/');
+      case 'Bash':
+        return String(args['command'] || '').slice(0, 60);
+      case 'Glob':
+        return String(args['pattern'] || '');
+      case 'Grep':
+        return String(args['pattern'] || '');
+      default:
+        return JSON.stringify(args).slice(0, 60);
+    }
   }
 
   /**
