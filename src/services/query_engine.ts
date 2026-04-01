@@ -86,10 +86,15 @@ export class QueryEngine {
 
       for (const call of toolCalls) {
         const result = yield* this.executeOneTool(call.id!, call.name!, call.input ?? {});
+        let content = result.content;
+        // 错误上下文增强：告诉模型可以自动修正
+        if (result.isError) {
+          content += '\n\n[系统提示: 工具执行出错，请分析错误原因并尝试修正后重试，或换用其他方式完成任务]';
+        }
         toolResults.push({
           type:        'tool_result',
           tool_use_id: call.id!,
-          content:     result.content,
+          content,
           is_error:    result.isError,
         });
       }
