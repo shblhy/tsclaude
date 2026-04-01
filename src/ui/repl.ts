@@ -279,6 +279,7 @@ export class REPL {
             `  /doctor   诊断环境配置`,
             `  /log      显示 git 提交历史（/log [n] [file]）`,
             `  /commit   快捷 git commit（/commit <message>）`,
+            `  /branch   git 分支管理（/branch [-c|-d] [name]）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -375,6 +376,11 @@ export class REPL {
       case '/commit': {
         const arg = cmd.slice('/commit'.length).trim();
         this.handleCommit(arg);
+        break;
+      }
+      case '/branch': {
+        const arg = cmd.slice('/branch'.length).trim();
+        this.handleBranch(arg);
         break;
       }
       case '/quit':
@@ -1035,6 +1041,69 @@ export class REPL {
       } else {
         console.log(`${C.error}提交失败: ${stderr}${C.reset}`);
       }
+    }
+  }
+
+  /** /branch 命令：git 分支管理 */
+  private handleBranch(arg: string): void {
+    try {
+      child_process.execSync('git rev-parse --git-dir', { cwd: this.config.cwd, stdio: 'ignore' });
+    } catch {
+      console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      return;
+    }
+
+    const opts = { cwd: this.config.cwd, encoding: 'utf-8' as const };
+
+    if (!arg) {
+      // 列出所有分支
+      try {
+        const branches = child_process.execSync('git branch -v', opts).trim();
+        console.log(branches || `${C.dim}无分支${C.reset}`);
+      } catch (e: any) {
+        console.log(`${C.error}git branch 失败: ${e.message}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('-c ')) {
+      // 创建并切换
+      const name = arg.slice(3).trim();
+      if (!name) {
+        console.log(`${C.error}用法: /branch -c <name>${C.reset}`);
+        return;
+      }
+      try {
+        child_process.execSync(`git checkout -b ${name}`, opts);
+        console.log(`✓ 已创建并切换到分支: ${name}`);
+      } catch (e: any) {
+        console.log(`${C.error}创建分支失败: ${e.stderr || e.message}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('-d ')) {
+      // 删除分支
+      const name = arg.slice(3).trim();
+      if (!name) {
+        console.log(`${C.error}用法: /branch -d <name>${C.reset}`);
+        return;
+      }
+      try {
+        child_process.execSync(`git branch -d ${name}`, opts);
+        console.log(`✓ 已删除分支: ${name}`);
+      } catch (e: any) {
+        console.log(`${C.error}删除分支失败: ${e.stderr || e.message}${C.reset}`);
+      }
+      return;
+    }
+
+    // 切换到指定分支
+    try {
+      child_process.execSync(`git checkout ${arg}`, opts);
+      console.log(`✓ 已切换到分支: ${arg}`);
+    } catch (e: any) {
+      console.log(`${C.error}切换分支失败: ${e.stderr || e.message}${C.reset}`);
     }
   }
 
