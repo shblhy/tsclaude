@@ -10,6 +10,7 @@ import { ReadTool } from './read_tool.js';
 import { BashTool } from './bash_tool.js';
 import { WriteTool } from './write_tool.js';
 import { GlobTool } from './glob_tool.js';
+import { GrepTool } from './grep_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -18,6 +19,7 @@ export class ToolRegistry {
     // 只读工具：始终注册
     this.register(new ReadTool());
     this.register(new GlobTool());
+    this.register(new GrepTool());
 
     // 写操作工具：noTools 模式下不注册
     if (!config.noTools) {
