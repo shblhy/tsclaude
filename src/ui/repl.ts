@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -551,6 +551,7 @@ export class REPL {
             `    /envcheck   环境健康检查`,
             `    /base64     Base64 编解码（/base64 encode|decode <text>）`,
             `    /hash       文件哈希计算（/hash [algo] <file>）`,
+            `    /count      代码行数统计（/count [dir]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -858,6 +859,11 @@ export class REPL {
       case '/hash': {
         const arg = cmd.slice('/hash'.length).trim();
         this.handleHash(arg);
+        break;
+      }
+      case '/count': {
+        const arg = cmd.slice('/count'.length).trim();
+        this.handleCount(arg);
         break;
       }
       case '/quit':
@@ -4053,6 +4059,117 @@ export class REPL {
         console.log(`  ${algo.toUpperCase().padEnd(8)} ${hash}`);
       }
     }
+    console.log('');
+  }
+
+  /** /count 命令：代码行数统计 */
+  private handleCount(arg: string): void {
+    const targetPath = arg
+      ? (path.isAbsolute(arg) ? arg : path.resolve(this.config.cwd, arg))
+      : this.config.cwd;
+
+    if (!fs.existsSync(targetPath)) {
+      console.log(`${C.error}路径不存在: ${targetPath}${C.reset}`);
+      return;
+    }
+
+    const CODE_EXTS = new Set([
+      '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs',
+      '.java', '.c', '.cpp', '.h', '.hpp', '.css', '.scss', '.html',
+      '.json', '.yaml', '.yml', '.md', '.sql', '.sh', '.vue', '.svelte',
+    ]);
+    const LANG_MAP: Record<string, string> = {
+      '.ts': 'TypeScript', '.tsx': 'TypeScript', '.js': 'JavaScript', '.jsx': 'JavaScript',
+      '.mjs': 'JavaScript', '.cjs': 'JavaScript', '.py': 'Python', '.go': 'Go',
+      '.rs': 'Rust', '.java': 'Java', '.c': 'C', '.cpp': 'C++', '.h': 'C/C++',
+      '.hpp': 'C++', '.css': 'CSS', '.scss': 'SCSS', '.html': 'HTML',
+      '.json': 'JSON', '.yaml': 'YAML', '.yml': 'YAML', '.md': 'Markdown',
+      '.sql': 'SQL', '.sh': 'Shell', '.vue': 'Vue', '.svelte': 'Svelte',
+    };
+    const IGNORE = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache']);
+
+    const langStats = new Map<string, { files: number; code: number; comment: number; blank: number }>();
+
+    const countFile = (content: string, ext: string) => {
+      const lines = content.split('\n');
+      let code = 0, comment = 0, blank = 0, inBlock = false;
+      for (const line of lines) {
+        const t = line.trim();
+        if (t === '') { blank++; continue; }
+        if (inBlock) { comment++; if (t.includes('*/')) inBlock = false; continue; }
+        if (t.startsWith('/*')) { comment++; if (!t.includes('*/')) inBlock = true; continue; }
+        if ((t.startsWith('//') || t.startsWith('#')) && !['.json', '.html', '.css'].includes(ext)) { comment++; continue; }
+        code++;
+      }
+      return { code, comment, blank };
+    };
+
+    const walk = (dir: string) => {
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (entry.isDirectory() && IGNORE.has(entry.name)) continue;
+        if (entry.name.startsWith('.') && entry.isDirectory()) continue;
+        const fp = path.join(dir, entry.name);
+        if (entry.isDirectory()) { walk(fp); continue; }
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!CODE_EXTS.has(ext)) continue;
+        try {
+          const content = fs.readFileSync(fp, 'utf-8');
+          const stats = countFile(content, ext);
+          const lang = LANG_MAP[ext] || ext;
+          const existing = langStats.get(lang) || { files: 0, code: 0, comment: 0, blank: 0 };
+          existing.files++;
+          existing.code += stats.code;
+          existing.comment += stats.comment;
+          existing.blank += stats.blank;
+          langStats.set(lang, existing);
+        } catch { /* skip binary */ }
+      }
+    };
+
+    const stat = fs.statSync(targetPath);
+    if (stat.isDirectory()) {
+      walk(targetPath);
+    } else {
+      const ext = path.extname(targetPath).toLowerCase();
+      try {
+        const content = fs.readFileSync(targetPath, 'utf-8');
+        const stats = countFile(content, ext);
+        const lang = LANG_MAP[ext] || ext || 'Unknown';
+        langStats.set(lang, { files: 1, ...stats });
+      } catch {
+        console.log(`${C.error}无法读取文件${C.reset}`);
+        return;
+      }
+    }
+
+    if (langStats.size === 0) {
+      console.log(`${C.dim}无代码文件${C.reset}`);
+      return;
+    }
+
+    const sorted = [...langStats.entries()].sort((a, b) => b[1].code - a[1].code);
+    let totalFiles = 0, totalCode = 0, totalComment = 0, totalBlank = 0;
+
+    const maxLangLen = Math.max(8, ...sorted.map(([l]) => l.length));
+
+    console.log(`\n${C.dim}代码行数统计:${C.reset}\n`);
+    console.log(`  ${'语言'.padEnd(maxLangLen)}  ${'文件'.padStart(6)}  ${'代码'.padStart(8)}  ${'注释'.padStart(8)}  ${'空行'.padStart(8)}  ${'合计'.padStart(8)}`);
+    console.log(`  ${'─'.repeat(maxLangLen)}  ${'─'.repeat(6)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}`);
+
+    for (const [lang, s] of sorted) {
+      const total = s.code + s.comment + s.blank;
+      totalFiles += s.files;
+      totalCode += s.code;
+      totalComment += s.comment;
+      totalBlank += s.blank;
+      console.log(`  ${lang.padEnd(maxLangLen)}  ${String(s.files).padStart(6)}  ${String(s.code).padStart(8)}  ${String(s.comment).padStart(8)}  ${String(s.blank).padStart(8)}  ${String(total).padStart(8)}`);
+    }
+
+    const grandTotal = totalCode + totalComment + totalBlank;
+    console.log(`  ${'─'.repeat(maxLangLen)}  ${'─'.repeat(6)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}`);
+    console.log(`  ${'合计'.padEnd(maxLangLen)}  ${String(totalFiles).padStart(6)}  ${String(totalCode).padStart(8)}  ${String(totalComment).padStart(8)}  ${String(totalBlank).padStart(8)}  ${String(grandTotal).padStart(8)}`);
     console.log('');
   }
 
