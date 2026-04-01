@@ -204,6 +204,11 @@ export class REPL {
       case '/cost':
         this.showCost();
         break;
+      case '/export': {
+        const arg = cmd.slice('/export'.length).trim();
+        this.exportHistory(arg);
+        break;
+      }
       case '/quit':
         rl.close();
         process.exit(0);
@@ -368,6 +373,50 @@ export class REPL {
         return String(args['pattern'] || '');
       default:
         return JSON.stringify(args).slice(0, 60);
+    }
+  }
+
+  /** /export 命令：导出对话历史为 Markdown */
+  private exportHistory(outputPath?: string): void {
+    const msgs = this.engine.getMessages();
+    if (msgs.length === 0) {
+      console.log(`${C.dim}对话为空，无可导出内容${C.reset}`);
+      return;
+    }
+
+    const lines: string[] = [
+      `# 对话导出`,
+      `> 导出时间: ${new Date().toLocaleString('zh-CN')}  `,
+      `> 消息数: ${msgs.length}`,
+      '',
+    ];
+
+    for (const msg of msgs) {
+      const role = msg.role === 'user' ? '**用户**' : '**助手**';
+      lines.push(`## ${role}\n`);
+      if (typeof msg.content === 'string') {
+        lines.push(msg.content);
+      } else if (Array.isArray(msg.content)) {
+        for (const block of msg.content as Array<{ type: string; text?: string; name?: string }>) {
+          if (block.type === 'text') {
+            lines.push(block.text ?? '');
+          } else if (block.type === 'tool_use') {
+            lines.push(`> *工具调用: ${block.name}*`);
+          } else if (block.type === 'tool_result') {
+            lines.push(`> *工具结果*`);
+          }
+        }
+      }
+      lines.push('');
+    }
+
+    const filename = outputPath || `tsclaude-export-${Date.now()}.md`;
+    const fullPath = path.isAbsolute(filename) ? filename : path.join(process.cwd(), filename);
+    try {
+      fs.writeFileSync(fullPath, lines.join('\n'), 'utf-8');
+      console.log(`✓ 对话已导出到: ${fullPath}`);
+    } catch (e: any) {
+      console.log(`${C.error}导出失败: ${e.message}${C.reset}`);
     }
   }
 

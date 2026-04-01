@@ -14,6 +14,7 @@ import { GlobTool } from './glob_tool.js';
 import { GrepTool } from './grep_tool.js';
 import { NotebookEditTool } from './notebook_edit_tool.js';
 import { WebFetchTool } from './web_fetch_tool.js';
+import { ListFilesTool } from './listfiles_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -24,6 +25,7 @@ export class ToolRegistry {
     this.register(new GlobTool());
     this.register(new GrepTool());
     this.register(new WebFetchTool());
+    this.register(new ListFilesTool());
 
     // 写操作工具：noTools 模式下不注册
     if (!config.noTools) {
