@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -542,6 +542,7 @@ export class REPL {
             `    /bench      命令基准测试（/bench [N] <command>）`,
             `    /size       文件/目录大小分析（/size [path]）`,
             `    /dupfind    查找重复文件（/dupfind [path]）`,
+            `    /wc         文件统计（行/词/字符）（/wc <file|dir>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -806,6 +807,11 @@ export class REPL {
       case '/dupfind': {
         const arg = cmd.slice('/dupfind'.length).trim();
         this.handleDupfind(arg);
+        break;
+      }
+      case '/wc': {
+        const arg = cmd.slice('/wc'.length).trim();
+        this.handleWc(arg);
         break;
       }
       case '/quit':
@@ -3354,6 +3360,106 @@ export class REPL {
     }
 
     console.log(`\n${C.dim}总可回收空间: ${fmtSize(totalReclaimable)}${C.reset}\n`);
+  }
+
+  /** /wc 命令：文件统计 */
+  private handleWc(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法: /wc <file|dir>${C.reset}`);
+      return;
+    }
+
+    const targetPath = path.isAbsolute(arg) ? arg : path.resolve(this.config.cwd, arg);
+    if (!fs.existsSync(targetPath)) {
+      console.log(`${C.error}路径不存在: ${targetPath}${C.reset}`);
+      return;
+    }
+
+    const TEXT_EXTS = new Set([
+      '.ts', '.js', '.tsx', '.jsx', '.json', '.md', '.txt', '.html', '.css',
+      '.scss', '.less', '.yaml', '.yml', '.xml', '.csv', '.py', '.rb', '.go',
+      '.rs', '.java', '.c', '.cpp', '.h', '.hpp', '.sh', '.bash', '.zsh',
+      '.toml', '.ini', '.cfg', '.conf', '.sql', '.vue', '.svelte',
+    ]);
+
+    const countContent = (content: string) => {
+      if (content.length === 0) return { lines: 0, words: 0, chars: 0, bytes: 0 };
+      const lines = content.split('\n');
+      const actualLines = content.endsWith('\n') ? lines.length - 1 : lines.length;
+      const words = content.split(/\s+/).filter(w => w.length > 0).length;
+      return { lines: actualLines, words, chars: content.length, bytes: Buffer.byteLength(content, 'utf-8') };
+    };
+
+    const stat = fs.statSync(targetPath);
+    if (!stat.isDirectory()) {
+      // 单文件
+      try {
+        const content = fs.readFileSync(targetPath, 'utf-8');
+        const stats = countContent(content);
+        console.log(`\n  ${path.basename(targetPath)}:`);
+        console.log(`    行数: ${stats.lines.toLocaleString()}`);
+        console.log(`    词数: ${stats.words.toLocaleString()}`);
+        console.log(`    字符: ${stats.chars.toLocaleString()}`);
+        console.log(`    字节: ${stats.bytes.toLocaleString()}\n`);
+      } catch {
+        console.log(`${C.error}无法读取文件${C.reset}`);
+      }
+      return;
+    }
+
+    // 目录模式
+    const IGNORE = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache']);
+    const results: Array<{ name: string; lines: number; words: number; chars: number }> = [];
+    let totalLines = 0, totalWords = 0, totalChars = 0;
+
+    const walk = (dir: string) => {
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (entry.isDirectory() && IGNORE.has(entry.name)) continue;
+        if (entry.name.startsWith('.') && entry.isDirectory()) continue;
+        const fp = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fp);
+        } else {
+          const ext = path.extname(entry.name).toLowerCase();
+          if (!TEXT_EXTS.has(ext) && ext !== '') continue;
+          try {
+            const content = fs.readFileSync(fp, 'utf-8');
+            const stats = countContent(content);
+            results.push({ name: path.relative(targetPath, fp), ...stats });
+            totalLines += stats.lines;
+            totalWords += stats.words;
+            totalChars += stats.chars;
+          } catch { /* skip binary */ }
+        }
+      }
+    };
+    walk(targetPath);
+
+    if (results.length === 0) {
+      console.log(`${C.dim}无文本文件${C.reset}`);
+      return;
+    }
+
+    // 按行数降序显示 top 15
+    results.sort((a, b) => b.lines - a.lines);
+    const maxNameLen = Math.min(40, Math.max(...results.slice(0, 15).map(r => r.name.length)));
+
+    console.log(`\n${C.dim}文件统计 (${results.length} 个文本文件):${C.reset}\n`);
+    console.log(`  ${'文件'.padEnd(maxNameLen)}  ${'行数'.padStart(8)}  ${'词数'.padStart(8)}  ${'字符'.padStart(10)}`);
+    console.log(`  ${'─'.repeat(maxNameLen)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(10)}`);
+
+    for (const r of results.slice(0, 15)) {
+      console.log(`  ${r.name.padEnd(maxNameLen)}  ${String(r.lines).padStart(8)}  ${String(r.words).padStart(8)}  ${String(r.chars).padStart(10)}`);
+    }
+    if (results.length > 15) {
+      console.log(`  ${C.dim}... 还有 ${results.length - 15} 个文件${C.reset}`);
+    }
+
+    console.log(`  ${'─'.repeat(maxNameLen)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(10)}`);
+    console.log(`  ${'合计'.padEnd(maxNameLen)}  ${String(totalLines).padStart(8)}  ${String(totalWords).padStart(8)}  ${String(totalChars).padStart(10)}`);
+    console.log('');
   }
 
   /** /token 命令：token 用量分析 */
