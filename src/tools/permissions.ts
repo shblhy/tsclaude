@@ -44,9 +44,12 @@ export class PermissionChecker {
     }
 
     // default 模式：询问用户
+    const actionDesc = tool.describeAction
+      ? tool.describeAction(input)
+      : `执行 ${tool.name}(${JSON.stringify(input).slice(0, 80)})`;
     return {
       needAsk: true,
-      description: `执行 ${tool.name}(${JSON.stringify(input).slice(0, 80)})`,
+      description: actionDesc,
     };
   }
 

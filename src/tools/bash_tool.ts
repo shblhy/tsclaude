@@ -23,6 +23,11 @@ export class BashTool implements Tool {
   isReadOnly(): boolean { return false; }
   isConcurrencySafe(): boolean { return false; }
 
+  describeAction(input: Record<string, unknown>): string {
+    const cmd = String(input['command'] || '').slice(0, 80);
+    return `执行命令: ${cmd}`;
+  }
+
   execute(input: Record<string, unknown>): ToolResult {
     const command = input['command'] as string;
     const timeout = (input['timeout'] as number) ?? 30000;

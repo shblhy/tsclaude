@@ -18,6 +18,8 @@ export interface Tool {
   execute(input: Record<string, unknown>): ToolResult;
   isReadOnly(): boolean;
   isConcurrencySafe(): boolean;
+  /** 可选：为权限对话框提供详细操作描述（含 diff 等） */
+  describeAction?(input: Record<string, unknown>): string;
 }
 
 /**

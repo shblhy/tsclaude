@@ -24,6 +24,31 @@ export class WriteTool implements Tool {
   isReadOnly(): boolean { return false; }
   isConcurrencySafe(): boolean { return true; }
 
+  /** 权限描述：覆盖时显示 diff 摘要 */
+  describeAction(input: Record<string, unknown>): string {
+    const filePath = input['file_path'] as string;
+    const content  = input['content'] as string;
+    const newLines = (content || '').split('\n').length;
+
+    if (!filePath) return 'Write: 无效路径';
+
+    if (!fs.existsSync(filePath)) {
+      return `创建新文件 ${filePath}（${newLines} 行）`;
+    }
+
+    // 文件已存在：计算 diff 摘要
+    try {
+      const oldContent = fs.readFileSync(filePath, 'utf-8');
+      const oldLines = oldContent.split('\n');
+      const newLinesArr = (content || '').split('\n');
+      const added = newLinesArr.filter(l => !oldLines.includes(l)).length;
+      const removed = oldLines.filter(l => !newLinesArr.includes(l)).length;
+      return `覆盖 ${filePath}（+${added} -${removed} 行，共 ${newLines} 行）`;
+    } catch {
+      return `覆盖 ${filePath}（${newLines} 行）`;
+    }
+  }
+
   execute(input: Record<string, unknown>): ToolResult {
     const filePath = input['file_path'] as string;
     const content  = input['content'] as string;

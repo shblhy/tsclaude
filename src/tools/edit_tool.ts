@@ -25,6 +25,12 @@ export class EditTool implements Tool {
   isReadOnly(): boolean { return false; }
   isConcurrencySafe(): boolean { return true; }
 
+  describeAction(input: Record<string, unknown>): string {
+    const fp = String(input['file_path'] || '').split('/').slice(-2).join('/');
+    const old = String(input['old_string'] || '').slice(0, 40).replace(/\n/g, '\\n');
+    return `编辑 ${fp}（替换 "${old}..."）`;
+  }
+
   execute(input: Record<string, unknown>): ToolResult {
     const filePath   = input['file_path'] as string;
     const oldString  = input['old_string'] as string;

@@ -73,6 +73,23 @@ function assert(name: string, condition: boolean, detail?: string) {
   assert('空内容-文件为空', fs.readFileSync(fp, 'utf-8') === '');
 }
 
+// Test 6: describeAction - 新文件
+{
+  const fp = path.join(tmpDir, 'desc-new.txt');
+  const desc = tool.describeAction!({ file_path: fp, content: 'line1\nline2' });
+  assert('描述新文件-含创建', desc.includes('创建'));
+  assert('描述新文件-含行数', desc.includes('2'));
+}
+
+// Test 7: describeAction - 覆盖文件
+{
+  const fp = path.join(tmpDir, 'desc-overwrite.txt');
+  fs.writeFileSync(fp, 'old line\n');
+  const desc = tool.describeAction!({ file_path: fp, content: 'new line\nextra\n' });
+  assert('描述覆盖-含覆盖', desc.includes('覆盖'));
+  assert('描述覆盖-含diff', desc.includes('+') && desc.includes('-'));
+}
+
 // Cleanup
 fs.rmSync(tmpDir, { recursive: true, force: true });
 
