@@ -1,0 +1,71 @@
+/**
+ * 第3层：业务逻辑层 - API 客户端
+ *
+ * 对应 Claude Code 的 services/api/claude.ts
+ * 封装 Anthropic SDK，提供流式调用接口
+ */
+import Anthropic from '@anthropic-ai/sdk';
+import type { MessageParam } from '@anthropic-ai/sdk/resources.js';
+
+export interface StreamChunk {
+  type: 'text' | 'tool_use' | 'raw_content';
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+  content?: Anthropic.ContentBlock[];
+}
+
+export interface StreamParams {
+  model:    string;
+  system:   string;
+  messages: MessageParam[];
+  tools:    Array<{ name: string; description: string; input_schema: object }>;
+}
+
+export class APIClient {
+  private client: Anthropic;
+
+  constructor(apiKey: string, baseUrl?: string) {
+    this.client = new Anthropic({
+      apiKey,
+      ...(baseUrl ? { baseURL: baseUrl } : {}),
+    });
+  }
+
+  /** 流式调用，逐 chunk yield（对应 messages.create({stream:true}) + SSE 解析） */
+  async *stream(params: StreamParams): AsyncGenerator<StreamChunk> {
+    const stream = this.client.messages.stream({
+      model:      params.model,
+      max_tokens: 8096,
+      system:     params.system,
+      messages:   params.messages,
+      tools:      params.tools.length ? (params.tools as Anthropic.Tool[]) : undefined,
+    });
+
+    // 实时 yield 文本 delta（流式渲染）
+    for await (const event of stream) {
+      if (
+        event.type === 'content_block_delta' &&
+        event.delta.type === 'text_delta'
+      ) {
+        yield { type: 'text', text: event.delta.text };
+      }
+    }
+
+    // 最终消息：含完整工具调用信息
+    const final = await stream.finalMessage();
+    yield { type: 'raw_content', content: final.content };
+
+    for (const block of final.content) {
+      if (block.type === 'tool_use') {
+        yield {
+          type:  'tool_use',
+          id:    block.id,
+          name:  block.name,
+          input: block.input as Record<string, unknown>,
+        };
+      }
+    }
+  }
+}

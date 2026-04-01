@@ -1,0 +1,61 @@
+/**
+ * 第4层：工具层 - 权限检查器
+ *
+ * 对应 Claude Code 的 canUseTool() + PermissionMode 系统
+ * 三种模式：default（询问）/ plan（只读）/ bypassPermissions（全允许）
+ */
+import type { Tool } from './base.js';
+import type { Config } from '../infra/config.js';
+
+export interface PermCheckResult {
+  needAsk: boolean;
+  description: string;
+}
+
+export class PermissionChecker {
+  /** 本次会话已授权的工具调用（对应 sessionPermissions） */
+  private sessionAllowed = new Set<string>();
+
+  constructor(private config: Config) {}
+
+  check(tool: Tool, input: Record<string, unknown>): PermCheckResult {
+    // 只读工具：始终允许（对应 isReadOnly() 短路优化）
+    if (tool.isReadOnly()) {
+      return { needAsk: false, description: '' };
+    }
+
+    // bypassPermissions：全部允许，不询问
+    if (this.config.permissionMode === 'bypassPermissions') {
+      return { needAsk: false, description: '' };
+    }
+
+    // plan 模式：拒绝一切写操作
+    if (this.config.permissionMode === 'plan') {
+      return {
+        needAsk: true,
+        description: `plan 模式不允许执行写操作 ${tool.name}`,
+      };
+    }
+
+    // 检查会话授权缓存
+    const key = sessionKey(tool.name, input);
+    if (this.sessionAllowed.has(key)) {
+      return { needAsk: false, description: '' };
+    }
+
+    // default 模式：询问用户
+    return {
+      needAsk: true,
+      description: `执行 ${tool.name}(${JSON.stringify(input).slice(0, 80)})`,
+    };
+  }
+
+  /** 记录本次会话授权（用户选择 "本次会话允许"） */
+  grantSession(toolName: string, input: Record<string, unknown>): void {
+    this.sessionAllowed.add(sessionKey(toolName, input));
+  }
+}
+
+function sessionKey(toolName: string, input: Record<string, unknown>): string {
+  return `${toolName}:${JSON.stringify(input).slice(0, 50)}`;
+}

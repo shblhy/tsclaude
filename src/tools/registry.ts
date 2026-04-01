@@ -1,0 +1,45 @@
+/**
+ * 第4层：工具层 - 工具注册表
+ *
+ * 对应 Claude Code 的 getTools() + Tool Registry
+ * 负责工具注册、发现、Schema 序列化
+ */
+import type { Tool } from './base.js';
+import type { Config } from '../infra/config.js';
+import { ReadTool } from './read_tool.js';
+import { BashTool } from './bash_tool.js';
+
+export class ToolRegistry {
+  private tools = new Map<string, Tool>();
+
+  constructor(config: Config) {
+    // 只读工具：始终注册
+    this.register(new ReadTool());
+
+    // 写操作工具：noTools 模式下不注册
+    if (!config.noTools) {
+      this.register(new BashTool());
+    }
+  }
+
+  register(tool: Tool): void {
+    this.tools.set(tool.name, tool);
+  }
+
+  get(name: string): Tool | undefined {
+    return this.tools.get(name);
+  }
+
+  names(): string[] {
+    return [...this.tools.keys()];
+  }
+
+  /** 序列化为 Anthropic API 的 tools 格式 */
+  getSchema(): Array<{ name: string; description: string; input_schema: object }> {
+    return [...this.tools.values()].map(t => ({
+      name:         t.name,
+      description:  t.description,
+      input_schema: t.inputSchema,
+    }));
+  }
+}

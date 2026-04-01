@@ -1,0 +1,24 @@
+{
+  "name": "tsclaude",
+  "version": "0.1.0",
+  "description": "Minimal Claude Code in TypeScript - 5-layer architecture demo",
+  "main": "dist/tsclaude",
+  "bin": {
+    "tsclaude": "dist/tsclaude"
+  },
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "bundle": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/tsclaude --banner:js='#!/usr/bin/env node' && chmod +x dist/tsclaude",
+    "build": "npm run bundle"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.39.0",
+    "commander": "^13.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

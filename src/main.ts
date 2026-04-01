@@ -1,0 +1,67 @@
+/**
+ * 第1层：入口层 - CLI 主入口
+ *
+ * 对应 Claude Code 的 src/entrypoints/cli.tsx
+ *
+ * 核心设计：
+ * 1. 快速路径分流：--version 不加载任何业务模块（≈0ms）
+ * 2. 懒加载：动态 import() 确保只加载必要模块
+ * 3. 两种运行模式：-p 非交互管道模式 / 交互式 REPL
+ */
+import { program } from 'commander';
+
+program
+  .name('tsclaude')
+  .description('最简 Claude Code - TypeScript 五层架构实现')
+  .option('--model <model>', '指定模型（如 claude-sonnet-4-6）')
+  .option('--no-tools',      '禁用所有工具（纯对话模式）')
+  .option('-p, --print <prompt>', '非交互模式：执行单个 prompt 后退出')
+  .parse();
+
+const opts = program.opts<{
+  model?:    string;
+  tools:     boolean;
+  print?:    string;
+}>();
+
+async function main() {
+  // ── 加载配置和认证（第5层）────────────────────────────────────
+  const { loadConfig } = await import('./infra/config.js');
+  const { getApiKey }  = await import('./infra/auth.js');
+
+  const config = loadConfig();
+
+  // 命令行参数覆盖配置（最高优先级）
+  if (opts.model)  config.model   = opts.model;
+  if (!opts.tools) config.noTools = true;
+
+  const apiKey = getApiKey();
+  if (!apiKey) {
+    console.error('错误：未找到 API Key。\n请设置 ANTHROPIC_API_KEY 环境变量。');
+    process.exit(1);
+  }
+
+  // ── 非交互管道模式（-p "prompt"）────────────────────────────
+  if (opts.print) {
+    const { QueryEngine } = await import('./services/query_engine.js');
+    const engine = new QueryEngine(config, apiKey);
+
+    for await (const chunk of engine.submit(opts.print)) {
+      if (typeof chunk === 'string') {
+        process.stdout.write(chunk);
+      }
+    }
+    process.stdout.write('\n');
+    process.exit(0);
+  }
+
+  // ── 完整启动：交互式 REPL（第2层）───────────────────────────
+  const { REPL } = await import('./ui/repl.js');
+  const repl = new REPL(config, apiKey);
+  await repl.run();
+}
+
+main().catch(e => {
+  console.error(e.message);
+  process.exit(1);
+});

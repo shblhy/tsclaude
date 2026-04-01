@@ -1,0 +1,150 @@
+/**
+ * 第2层：UI 层 - 终端 REPL
+ *
+ * 对应 Claude Code 的 components/REPL.tsx + PromptInput + PermissionDialog
+ *
+ * 真实 Claude Code 使用 React/Ink 渲染树；
+ * tsclaude 使用 Node.js readline 替代，结构完全对应：
+ * - readline.question()     ← PromptInput 组件
+ * - process.stdout.write()  ← Ink 流式渲染
+ * - askPermission()         ← PermissionDialog 组件
+ * - handleCommand()         ← commands/ 目录
+ */
+import * as readline from 'node:readline';
+import { QueryEngine } from '../services/query_engine.js';
+import { PermissionRequest } from '../tools/base.js';
+import type { Config } from '../infra/config.js';
+
+// ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
+const C = {
+  prompt: '\x1b[1;36m❯ \x1b[0m',   // 青色加粗：用户输入提示符
+  assist: '\x1b[0;32m',             // 绿色：助手回复
+  warn:   '\x1b[1;33m',             // 黄色：权限警告
+  error:  '\x1b[0;31m',             // 红色：错误信息
+  dim:    '\x1b[2m',                // 暗色：辅助信息
+  reset:  '\x1b[0m',
+} as const;
+
+export class REPL {
+  private engine: QueryEngine;
+
+  constructor(config: Config, apiKey: string) {
+    this.engine = new QueryEngine(config, apiKey);
+  }
+
+  async run(): Promise<void> {
+    const rl = readline.createInterface({
+      input:  process.stdin,
+      output: process.stdout,
+      terminal: true,
+    });
+
+    // 处理 Ctrl+C
+    rl.on('SIGINT', () => {
+      console.log('\n再见！');
+      rl.close();
+      process.exit(0);
+    });
+
+    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 退出${C.reset}\n`);
+
+    // REPL 主循环（对应 Claude Code 的 useREPLInput hook）
+    while (true) {
+      let input: string;
+      try {
+        input = await question(rl, C.prompt);
+      } catch {
+        break;
+      }
+
+      input = input.trim();
+      if (!input) continue;
+
+      // 斜杠命令（对应 Claude Code 的 commands/ 目录）
+      if (input.startsWith('/')) {
+        this.handleCommand(input, rl);
+        continue;
+      }
+
+      // 流式渲染助手回复
+      process.stdout.write(C.assist);
+      try {
+        for await (const chunk of this.engine.submit(input)) {
+          if (chunk instanceof PermissionRequest) {
+            // 暂停流，弹权限对话框，再恢复（对应 PermissionDialog 组件）
+            process.stdout.write(C.reset);
+            const decision = await this.askPermission(chunk, rl);
+            this.engine.resolvePermission(chunk.id, decision);
+            process.stdout.write(C.assist);
+          } else {
+            process.stdout.write(chunk);
+          }
+        }
+      } catch (e: any) {
+        process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
+      } finally {
+        process.stdout.write(C.reset + '\n\n');
+      }
+    }
+
+    rl.close();
+  }
+
+  // 内置斜杠命令处理（对应 Claude Code 的 /help /clear 等 commands）
+  private handleCommand(cmd: string, rl: readline.Interface): void {
+    const [name] = cmd.split(' ');
+    switch (name) {
+      case '/help':
+        console.log(
+          [
+            `${C.dim}可用命令：${C.reset}`,
+            `  /help     显示此帮助`,
+            `  /clear    清空对话历史`,
+            `  /history  查看消息列表`,
+            `  /quit     退出`,
+          ].join('\n'),
+        );
+        break;
+      case '/clear':
+        this.engine.clearHistory();
+        console.log('✓ 会话已清空');
+        break;
+      case '/quit':
+        rl.close();
+        process.exit(0);
+        break;
+      default:
+        console.log(`${C.error}未知命令: ${cmd}${C.reset}`);
+    }
+  }
+
+  /**
+   * 权限对话框（对应 Claude Code 的 PermissionDialog 组件）
+   * 三个选项：一次 / 本次会话 / 拒绝
+   */
+  private async askPermission(
+    req: PermissionRequest,
+    rl: readline.Interface,
+  ): Promise<'once' | 'session' | 'deny'> {
+    console.log(`\n${C.warn}⚠  权限请求${C.reset}`);
+    console.log(`  工具: ${C.dim}${req.toolName}${C.reset}`);
+    console.log(`  操作: ${req.description}`);
+    console.log(`  [y] 允许一次  [s] 本次会话允许  [n] 拒绝`);
+
+    while (true) {
+      const answer = (await question(rl, '  选择: ')).trim().toLowerCase();
+      if (answer === 'y') return 'once';
+      if (answer === 's') return 'session';
+      if (answer === 'n') return 'deny';
+      console.log('  请输入 y / s / n');
+    }
+  }
+}
+
+/** readline.question 的 Promise 封装 */
+function question(rl: readline.Interface, prompt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    rl.question(prompt, resolve);
+    rl.once('close', () => reject(new Error('readline closed')));
+  });
+}

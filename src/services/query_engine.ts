@@ -1,0 +1,172 @@
+/**
+ * 第3层：业务逻辑层 - 消息管线（QueryEngine）
+ *
+ * 对应 Claude Code 的 src/QueryEngine.ts
+ *
+ * 核心职责：
+ * - 维护对话历史（messages）
+ * - 构建系统提示词
+ * - 驱动 API 调用 + 工具调用循环（最多 maxTurns 轮）
+ * - 通过 AsyncGenerator yield 流式文本和权限请求
+ */
+import type { MessageParam } from '@anthropic-ai/sdk/resources.js';
+import type { Config } from '../infra/config.js';
+import { APIClient } from './api_client.js';
+import { ToolRegistry } from '../tools/registry.js';
+import { PermissionChecker } from '../tools/permissions.js';
+import { PermissionRequest } from '../tools/base.js';
+
+/** yield 类型：文本字符串 或 权限请求（暂停等待用户决策） */
+export type QueryChunk = string | PermissionRequest;
+
+export class QueryEngine {
+  private apiClient:    APIClient;
+  private toolRegistry: ToolRegistry;
+  private permChecker:  PermissionChecker;
+  private messages:     MessageParam[] = [];
+  /** 等待 UI 层填入的权限决策 */
+  private pendingPerms = new Map<string, 'once' | 'session' | 'deny'>();
+
+  constructor(private config: Config, apiKey: string) {
+    this.apiClient    = new APIClient(apiKey, config.baseUrl);
+    this.toolRegistry = new ToolRegistry(config);
+    this.permChecker  = new PermissionChecker(config);
+  }
+
+  /**
+   * 主对话循环，对应 QueryEngine.submitMessage()
+   *
+   * 使用 AsyncGenerator：
+   * - yield string          → 流式文本，UI 层实时渲染
+   * - yield PermissionRequest → 暂停，UI 层弹权限对话框
+   */
+  async *submit(prompt: string): AsyncGenerator<QueryChunk> {
+    this.messages.push({ role: 'user', content: prompt });
+
+    for (let turn = 0; turn < this.config.maxTurns; turn++) {
+      const { text, rawContent, toolCalls } = yield* this.callApi();
+
+      // 没有工具调用：本轮结束
+      if (!toolCalls.length) {
+        this.messages.push({ role: 'assistant', content: text });
+        return;
+      }
+
+      // 助手消息（含工具调用）
+      this.messages.push({ role: 'assistant', content: rawContent });
+
+      // 执行所有工具，收集结果
+      const toolResults: Array<{
+        type: 'tool_result';
+        tool_use_id: string;
+        content: string;
+        is_error: boolean;
+      }> = [];
+
+      for (const call of toolCalls) {
+        const result = yield* this.executeOneTool(call.id!, call.name!, call.input ?? {});
+        toolResults.push({
+          type:        'tool_result',
+          tool_use_id: call.id!,
+          content:     result.content,
+          is_error:    result.isError,
+        });
+      }
+
+      // 工具结果反馈给模型（下一轮继续）
+      this.messages.push({ role: 'user', content: toolResults });
+    }
+  }
+
+  /** 调用 API，流式 yield 文本，最后返回完整响应结构 */
+  private async *callApi() {
+    let text = '';
+    let rawContent: import('@anthropic-ai/sdk/resources.js').ContentBlock[] = [];
+    const toolCalls: Array<{ id?: string; name?: string; input?: Record<string, unknown> }> = [];
+
+    for await (const chunk of this.apiClient.stream({
+      model:    this.config.model,
+      system:   this.buildSystemPrompt(),
+      messages: this.messages,
+      tools:    this.toolRegistry.getSchema(),
+    })) {
+      if (chunk.type === 'text' && chunk.text) {
+        text += chunk.text;
+        yield chunk.text;                    // 流式 yield 给 UI 层渲染
+      } else if (chunk.type === 'raw_content' && chunk.content) {
+        rawContent = chunk.content;
+      } else if (chunk.type === 'tool_use') {
+        toolCalls.push(chunk);
+      }
+    }
+
+    return { text, rawContent, toolCalls };
+  }
+
+  /**
+   * 执行单个工具调用
+   *
+   * 对应 StreamingToolExecutor 的单工具执行路径：
+   * 1. 权限检查
+   * 2. 若需询问 → yield PermissionRequest（暂停）→ 等待 resolvePermission()
+   * 3. 执行工具
+   */
+  private async *executeOneTool(
+    id: string,
+    name: string,
+    input: Record<string, unknown>,
+  ) {
+    const tool = this.toolRegistry.get(name);
+    if (!tool) {
+      return { content: `工具 ${name} 不存在`, isError: true };
+    }
+
+    const perm = this.permChecker.check(tool, input);
+
+    if (perm.needAsk) {
+      // yield 权限请求，暂停此 generator，等待 UI 层通过 resolvePermission() 填入决策
+      yield new PermissionRequest(id, name, perm.description);
+
+      const decision = await this.waitPermission(id);
+      if (decision === 'deny') {
+        return { content: '用户拒绝了此操作', isError: true };
+      }
+      if (decision === 'session') {
+        this.permChecker.grantSession(name, input);
+      }
+    }
+
+    return tool.execute(input);
+  }
+
+  private buildSystemPrompt(): string {
+    return [
+      '你是 tsclaude，一个 AI 编程助手。',
+      `当前工作目录: ${this.config.cwd}`,
+      `可用工具: ${this.toolRegistry.names().join(', ')}`,
+    ].join('\n');
+  }
+
+  clearHistory(): void {
+    this.messages = [];
+  }
+
+  /** UI 层在用户做出权限决策后调用此方法填入结果 */
+  resolvePermission(id: string, decision: 'once' | 'session' | 'deny'): void {
+    this.pendingPerms.set(id, decision);
+  }
+
+  private waitPermission(id: string): Promise<'once' | 'session' | 'deny'> {
+    return new Promise(resolve => {
+      const check = () => {
+        if (this.pendingPerms.has(id)) {
+          resolve(this.pendingPerms.get(id)!);
+          this.pendingPerms.delete(id);
+        } else {
+          setTimeout(check, 50);
+        }
+      };
+      check();
+    });
+  }
+}
