@@ -50,6 +50,41 @@ export function truncateToolOutput(content: string): string {
   return content.slice(0, MAX_TOOL_OUTPUT) + `\n\n[输出已截断，共 ${content.length} 字符，显示前 ${MAX_TOOL_OUTPUT}]`;
 }
 
+/** 将 QueryChunk 转为 JSON 行（供 --json 模式使用） */
+export function chunkToJsonLine(chunk: QueryChunk): string {
+  if (typeof chunk === 'string') {
+    return JSON.stringify({ type: 'text', text: chunk });
+  }
+  if (chunk instanceof UsageInfo) {
+    return JSON.stringify({
+      type: 'usage',
+      input_tokens: chunk.inputTokens,
+      output_tokens: chunk.outputTokens,
+      cache_read_tokens: chunk.cacheReadTokens,
+      cache_creation_tokens: chunk.cacheCreationTokens,
+    });
+  }
+  if (chunk instanceof ToolCallInfo) {
+    return JSON.stringify({
+      type: 'tool_use',
+      name: chunk.toolName,
+      phase: chunk.phase,
+      input: chunk.args,
+      ...(chunk.result !== undefined && { result: chunk.result }),
+      ...(chunk.isError !== undefined && { is_error: chunk.isError }),
+    });
+  }
+  if (chunk instanceof PermissionRequest) {
+    return JSON.stringify({
+      type: 'permission_request',
+      id: chunk.id,
+      tool: chunk.toolName,
+      description: chunk.description,
+    });
+  }
+  return JSON.stringify({ type: 'unknown', data: String(chunk) });
+}
+
 export class QueryEngine {
   private apiClient:    APIClient;
   private toolRegistry: ToolRegistry;
@@ -68,6 +103,13 @@ export class QueryEngine {
     this.permChecker  = new PermissionChecker(config);
   }
 
+  /** 输出调试信息到 stderr（仅 verbose 模式） */
+  private debug(msg: string): void {
+    if (this.config.verbose) {
+      process.stderr.write(`[debug] ${msg}\n`);
+    }
+  }
+
   /**
    * 主对话循环，对应 QueryEngine.submitMessage()
    *
@@ -77,9 +119,12 @@ export class QueryEngine {
    */
   async *submit(prompt: string): AsyncGenerator<QueryChunk> {
     this.messages.push({ role: 'user', content: prompt });
+    this.debug(`submit: prompt=${prompt.slice(0, 80)}... messages=${this.messages.length}`);
 
     for (let turn = 0; turn < this.config.maxTurns; turn++) {
+      this.debug(`turn ${turn + 1}/${this.config.maxTurns} model=${this.config.model}`);
       const { text, rawContent, toolCalls, inputTokens } = yield* this.callApi();
+      this.debug(`API 响应: text=${text.length}chars toolCalls=${toolCalls.length} inputTokens=${inputTokens}`);
 
       // 自动 compact：基于 API 返回的实际 inputTokens
       const threshold = this.config.autoCompactThreshold;
@@ -230,8 +275,10 @@ export class QueryEngine {
       }
     }
 
+    this.debug(`tool start: ${name} args=${JSON.stringify(input).slice(0, 100)}`);
     yield new ToolCallInfo(name, input, 'start');
     const result = await Promise.resolve(tool.execute(input) as unknown as Promise<import('../tools/base.js').ToolResult> | import('../tools/base.js').ToolResult);
+    this.debug(`tool end: ${name} isError=${result.isError} content=${result.content.length}chars`);
     yield new ToolCallInfo(name, input, 'end', result.content, result.isError);
     return result;
   }

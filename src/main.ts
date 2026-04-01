@@ -33,6 +33,10 @@ program
   .option('-o, --output <file>',  '将 -p 模式的输出写入文件')
   .option('-d, --dir <path>',     '指定工作目录')
   .option('-c, --continue',       '恢复上次会话继续对话')
+  .option('--json',               '流式 JSON 输出（JSONL 格式，需配合 -p）')
+  .option('-s, --system <text>',  '自定义系统提示（注入到系统提示末尾）')
+  .option('--max-turns <n>',     '最大工具调用轮数（默认 10）')
+  .option('--verbose',            '调试模式：显示 API 和工具调用详情')
   .parse();
 
 const opts = program.opts<{
@@ -42,6 +46,10 @@ const opts = program.opts<{
   output?:   string;
   dir?:      string;
   continue?: boolean;
+  json?:     boolean;
+  system?:   string;
+  maxTurns?: string;
+  verbose?:  boolean;
 }>();
 
 /** 从 stdin 管道读取全部内容 */
@@ -66,6 +74,11 @@ async function main() {
   // 命令行参数覆盖配置（最高优先级）
   if (opts.model)  config.model   = opts.model;
   if (!opts.tools) config.noTools = true;
+  if (opts.maxTurns) {
+    const n = parseInt(opts.maxTurns, 10);
+    if (!isNaN(n) && n >= 1) config.maxTurns = n;
+  }
+  if (opts.verbose) config.verbose = true;
   if (opts.dir) {
     const dirPath = require('path').resolve(opts.dir);
     if (require('fs').existsSync(dirPath)) {
@@ -85,8 +98,13 @@ async function main() {
 
   // ── 非交互管道模式（-p "prompt"）────────────────────────────
   if (opts.print) {
-    const { QueryEngine } = await import('./services/query_engine.js');
+    const { QueryEngine, chunkToJsonLine } = await import('./services/query_engine.js');
     const engine = new QueryEngine(config, apiKey);
+
+    // --system 注入自定义系统提示
+    if (opts.system) {
+      engine.addPin(opts.system);
+    }
 
     // 如果 stdin 不是 TTY，读取管道输入作为上下文
     let prompt = opts.print;
@@ -97,25 +115,32 @@ async function main() {
       }
     }
 
-    const chunks: string[] = [];
-    for await (const chunk of engine.submit(prompt)) {
-      if (typeof chunk === 'string') {
-        if (opts.output) {
-          chunks.push(chunk);
-        } else {
-          process.stdout.write(chunk);
+    if (opts.json) {
+      // --json 模式：每个 chunk 输出为 JSONL
+      for await (const chunk of engine.submit(prompt)) {
+        process.stdout.write(chunkToJsonLine(chunk) + '\n');
+      }
+    } else {
+      const chunks: string[] = [];
+      for await (const chunk of engine.submit(prompt)) {
+        if (typeof chunk === 'string') {
+          if (opts.output) {
+            chunks.push(chunk);
+          } else {
+            process.stdout.write(chunk);
+          }
         }
       }
-    }
 
-    if (opts.output) {
-      const fs = await import('node:fs');
-      const path = await import('node:path');
-      const fullPath = path.isAbsolute(opts.output) ? opts.output : path.join(process.cwd(), opts.output);
-      fs.writeFileSync(fullPath, chunks.join('') + '\n', 'utf-8');
-      console.error(`✓ 输出已写入: ${fullPath}`);
-    } else {
-      process.stdout.write('\n');
+      if (opts.output) {
+        const fs = await import('node:fs');
+        const path = await import('node:path');
+        const fullPath = path.isAbsolute(opts.output) ? opts.output : path.join(process.cwd(), opts.output);
+        fs.writeFileSync(fullPath, chunks.join('') + '\n', 'utf-8');
+        console.error(`✓ 输出已写入: ${fullPath}`);
+      } else {
+        process.stdout.write('\n');
+      }
     }
     process.exit(0);
   }

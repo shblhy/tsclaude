@@ -25,6 +25,8 @@ export interface Config {
   mcpServers: Record<string, McpServerConfig>;
   /** 自动压缩阈值（inputTokens），默认 80000，0 表示禁用 */
   autoCompactThreshold: number;
+  /** 调试模式：输出 API/工具调试信息到 stderr */
+  verbose: boolean;
 }
 
 export function loadConfig(): Config {
@@ -36,6 +38,7 @@ export function loadConfig(): Config {
     noTools: false,
     mcpServers: {},
     autoCompactThreshold: 80000,
+    verbose: false,
   };
 
   // 层1：项目配置文件（.tsclaude/settings.json）
