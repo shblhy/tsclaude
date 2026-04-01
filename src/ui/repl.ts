@@ -47,6 +47,8 @@ export class REPL {
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
   private apiCallCount = 0;
+  private totalResponseMs   = 0;
+  private turnCount         = 0;
 
   constructor(config: Config, apiKey: string) {
     this.config = config;
@@ -147,6 +149,7 @@ export class REPL {
 
       // 流式渲染助手回复
       const spinner = this.startSpinner();
+      const turnStart = Date.now();
       process.stdout.write(C.assist);
       let turnInputTokens = 0;
       let turnOutputTokens = 0;
@@ -191,12 +194,16 @@ export class REPL {
         spinner.stop();
         process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
       } finally {
+        const turnMs = Date.now() - turnStart;
+        this.totalResponseMs += turnMs;
+        this.turnCount++;
         process.stdout.write(C.reset + '\n');
         if (turnInputTokens > 0) {
           const turnTotal = turnInputTokens + turnOutputTokens;
           const cumTotal = this.totalInputTokens + this.totalOutputTokens;
+          const timeStr = turnMs < 1000 ? `${turnMs}ms` : `${(turnMs / 1000).toFixed(1)}s`;
           process.stdout.write(
-            `${C.dim}tokens: +${turnTotal.toLocaleString()} (${turnInputTokens} in / ${turnOutputTokens} out) | 累计 ${cumTotal.toLocaleString()}${C.reset}\n`,
+            `${C.dim}tokens: +${turnTotal.toLocaleString()} (${turnInputTokens} in / ${turnOutputTokens} out) | 累计 ${cumTotal.toLocaleString()} | ${timeStr}${C.reset}\n`,
           );
         }
         process.stdout.write('\n');
@@ -392,15 +399,19 @@ export class REPL {
     const outputCost = (this.totalOutputTokens / 1_000_000) * 15;
     const totalCost  = inputCost + outputCost;
 
+    const avgMs = this.turnCount > 0 ? Math.round(this.totalResponseMs / this.turnCount) : 0;
+    const totalSec = (this.totalResponseMs / 1000).toFixed(1);
+
     const model = this.engine.getModel();
     console.log(
       [
         `${C.dim}─── 会话费用统计 ───${C.reset}`,
         `  模型:    ${model}`,
-        `  API调用: ${this.apiCallCount} 次`,
+        `  API调用: ${this.apiCallCount} 次（${this.turnCount} 轮对话）`,
         `  Input:   ${this.totalInputTokens.toLocaleString()} tokens  ($${inputCost.toFixed(4)})`,
         `  Output:  ${this.totalOutputTokens.toLocaleString()} tokens  ($${outputCost.toFixed(4)})`,
         `  预估总计: $${totalCost.toFixed(4)}`,
+        `  耗时:    ${totalSec}s 总计，${avgMs}ms 平均/轮`,
         `${C.dim}（基于 Sonnet 定价，实际费用以账单为准）${C.reset}`,
       ].join('\n'),
     );
@@ -414,6 +425,8 @@ export class REPL {
     const mcpCount = this.mcpClients.size;
     const sessionInfo = this.sessionStore.info();
 
+    const avgMs = this.turnCount > 0 ? Math.round(this.totalResponseMs / this.turnCount) : 0;
+
     console.log(
       [
         `${C.dim}─── 会话状态 ───${C.reset}`,
@@ -421,8 +434,9 @@ export class REPL {
         `  消息数:   ${msgs.length}`,
         `  工具数:   ${toolNames.length}（含 MCP: ${mcpCount} 个服务器）`,
         `  会话ID:   ${sessionInfo?.id ?? '(未保存)'}`,
-        `  API调用:  ${this.apiCallCount} 次`,
+        `  API调用:  ${this.apiCallCount} 次（${this.turnCount} 轮）`,
         `  Tokens:   ${this.totalInputTokens.toLocaleString()} in / ${this.totalOutputTokens.toLocaleString()} out`,
+        `  响应时间: ${(this.totalResponseMs / 1000).toFixed(1)}s 总计，${avgMs}ms 平均/轮`,
       ].join('\n'),
     );
   }
