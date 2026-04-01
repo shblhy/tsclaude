@@ -40,6 +40,18 @@ const opts = program.opts<{
   continue?: boolean;
 }>();
 
+/** 从 stdin 管道读取全部内容 */
+function readStdin(): Promise<string> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    process.stdin.on('data', (chunk: Buffer) => chunks.push(chunk));
+    process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8').trim()));
+    process.stdin.on('error', () => resolve(''));
+    // 超时保护：5 秒内没有 end 事件则认为没有管道输入
+    setTimeout(() => resolve(Buffer.concat(chunks).toString('utf-8').trim()), 5000);
+  });
+}
+
 async function main() {
   // ── 加载配置和认证（第5层）────────────────────────────────────
   const { loadConfig } = await import('./infra/config.js');
@@ -62,7 +74,16 @@ async function main() {
     const { QueryEngine } = await import('./services/query_engine.js');
     const engine = new QueryEngine(config, apiKey);
 
-    for await (const chunk of engine.submit(opts.print)) {
+    // 如果 stdin 不是 TTY，读取管道输入作为上下文
+    let prompt = opts.print;
+    if (!process.stdin.isTTY) {
+      const stdinContent = await readStdin();
+      if (stdinContent) {
+        prompt = `${opts.print}\n\n<stdin>\n${stdinContent}\n</stdin>`;
+      }
+    }
+
+    for await (const chunk of engine.submit(prompt)) {
       if (typeof chunk === 'string') {
         process.stdout.write(chunk);
       }
