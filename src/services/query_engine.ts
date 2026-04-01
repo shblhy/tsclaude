@@ -248,6 +248,25 @@ export class QueryEngine {
     this.messages = [];
   }
 
+  /** 撤销最后一轮对话：从末尾向前删除，直到删掉最近的真正用户消息 */
+  undoLastTurn(): { removed: number; preview: string } {
+    if (this.messages.length === 0) {
+      return { removed: 0, preview: '' };
+    }
+    let removed = 0;
+    let preview = '';
+    while (this.messages.length > 0) {
+      const msg = this.messages[this.messages.length - 1];
+      this.messages.pop();
+      removed++;
+      if (msg.role === 'user' && typeof msg.content === 'string') {
+        preview = msg.content.slice(0, 80);
+        break;
+      }
+    }
+    return { removed, preview };
+  }
+
   /** 获取工具注册表（供 MCP 工具注入） */
   getToolRegistry(): ToolRegistry {
     return this.toolRegistry;

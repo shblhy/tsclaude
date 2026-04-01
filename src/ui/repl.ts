@@ -247,6 +247,7 @@ export class REPL {
             `  /config   查看或修改运行时配置（list / set / reset）`,
             `  /diff     显示 git diff（--staged / <file>）`,
             `  /context  将文件内容添加到对话上下文（/context <file>）`,
+            `  /undo     撤销最后一轮对话`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -329,6 +330,9 @@ export class REPL {
         this.handleContext(arg);
         break;
       }
+      case '/undo':
+        this.handleUndo();
+        break;
       case '/quit':
         this.shutdown();
         rl.close();
@@ -793,6 +797,19 @@ export class REPL {
     msgs.push({ role: 'user', content: `[上下文文件]\n\n${contextMsg}` });
     msgs.push({ role: 'assistant', content: `已将 ${parts.length} 个文件加入上下文。` });
     console.log(`✓ ${parts.length} 个文件已添加到对话上下文`);
+  }
+
+  /** /undo 命令：撤销最后一轮对话 */
+  private handleUndo(): void {
+    const { removed, preview } = this.engine.undoLastTurn();
+    if (removed === 0) {
+      console.log(`${C.dim}对话为空，无可撤销内容${C.reset}`);
+      return;
+    }
+    console.log(`✓ 已撤销 ${removed} 条消息`);
+    if (preview) {
+      console.log(`${C.dim}  撤销的用户消息: ${preview}${C.reset}`);
+    }
   }
 
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
