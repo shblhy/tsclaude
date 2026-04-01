@@ -326,7 +326,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -539,6 +539,7 @@ export class REPL {
             `    /chart       ASCII 数据图表（/chart bar|spark ...）`,
             `    /replace    文件内文本替换（/replace [--apply] file pattern replacement）`,
             `    /bench      命令基准测试（/bench [N] <command>）`,
+            `    /size       文件/目录大小分析（/size [path]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -793,6 +794,11 @@ export class REPL {
       case '/bench': {
         const arg = cmd.slice('/bench'.length).trim();
         this.handleBench(arg);
+        break;
+      }
+      case '/size': {
+        const arg = cmd.slice('/size'.length).trim();
+        this.handleSize(arg);
         break;
       }
       case '/quit':
@@ -3163,6 +3169,96 @@ export class REPL {
     console.log(`  最快   ${fmt(min)}`);
     console.log(`  最慢   ${fmt(max)}`);
     console.log(`  标准差 ${fmt(stddev)}`);
+    console.log('');
+  }
+
+  /** /size 命令：文件/目录大小分析 */
+  private handleSize(arg: string): void {
+    const targetPath = arg
+      ? (path.isAbsolute(arg) ? arg : path.resolve(this.config.cwd, arg))
+      : this.config.cwd;
+
+    if (!fs.existsSync(targetPath)) {
+      console.log(`${C.error}路径不存在: ${targetPath}${C.reset}`);
+      return;
+    }
+
+    const stat = fs.statSync(targetPath);
+    const fmtSize = (bytes: number) => {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+    };
+
+    if (!stat.isDirectory()) {
+      // 单文件
+      console.log(`\n  ${path.basename(targetPath)}: ${fmtSize(stat.size)}\n`);
+      return;
+    }
+
+    // 目录分析
+    const IGNORE = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'coverage']);
+    const files: Array<{ path: string; size: number }> = [];
+    let totalSize = 0;
+
+    const walk = (dir: string) => {
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (entry.isDirectory() && IGNORE.has(entry.name)) continue;
+        if (entry.name.startsWith('.') && entry.isDirectory()) continue;
+        const fp = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fp);
+        } else {
+          try {
+            const s = fs.statSync(fp).size;
+            files.push({ path: fp, size: s });
+            totalSize += s;
+          } catch { /* skip */ }
+        }
+      }
+    };
+    walk(targetPath);
+
+    if (files.length === 0) {
+      console.log(`${C.dim}（空目录或无可分析文件）${C.reset}`);
+      return;
+    }
+
+    // 按大小排序 top 15
+    files.sort((a, b) => b.size - a.size);
+    const short = (fp: string) => path.relative(targetPath, fp);
+
+    console.log(`\n${C.dim}目录: ${targetPath}${C.reset}`);
+    console.log(`${C.dim}总大小: ${fmtSize(totalSize)} (${files.length} 文件)${C.reset}\n`);
+    console.log(`${C.dim}最大文件 (Top 15):${C.reset}`);
+
+    const top = files.slice(0, 15);
+    const maxNameLen = Math.min(40, Math.max(...top.map(f => short(f.path).length)));
+    for (const f of top) {
+      const name = short(f.path).padEnd(maxNameLen);
+      const pct = ((f.size / totalSize) * 100).toFixed(1);
+      console.log(`  ${name}  ${fmtSize(f.size).padStart(10)}  ${pct}%`);
+    }
+
+    // 按扩展名统计
+    const extMap = new Map<string, { count: number; size: number }>();
+    for (const f of files) {
+      const ext = path.extname(f.path) || '(none)';
+      const e = extMap.get(ext) || { count: 0, size: 0 };
+      e.count++;
+      e.size += f.size;
+      extMap.set(ext, e);
+    }
+    const extGroups = [...extMap.entries()].sort((a, b) => b[1].size - a[1].size);
+
+    console.log(`\n${C.dim}按扩展名:${C.reset}`);
+    for (const [ext, info] of extGroups.slice(0, 10)) {
+      const pct = ((info.size / totalSize) * 100).toFixed(1);
+      console.log(`  ${ext.padEnd(12)} ${String(info.count).padStart(5)} 文件  ${fmtSize(info.size).padStart(10)}  ${pct}%`);
+    }
     console.log('');
   }
 
