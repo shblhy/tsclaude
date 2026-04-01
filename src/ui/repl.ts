@@ -266,7 +266,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -471,6 +471,7 @@ export class REPL {
             `    /macro       命令宏（define/run/list/remove）`,
             `    /theme       切换配色主题（list 查看可用主题）`,
             `    /watch       文件变化监视（list/stop）`,
+            `    /blame       Git blame（/blame <file> [line-range]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -685,6 +686,11 @@ export class REPL {
       case '/watch': {
         const arg = cmd.slice('/watch'.length).trim();
         this.handleWatch(arg);
+        break;
+      }
+      case '/blame': {
+        const arg = cmd.slice('/blame'.length).trim();
+        this.handleBlame(arg);
         break;
       }
       case '/quit':
@@ -2485,6 +2491,68 @@ export class REPL {
     });
     this.fileWatchers.set(fp, { watcher, startedAt: Date.now() });
     console.log(`✓ 开始监视 ${short}（共 ${this.fileWatchers.size} 个）`);
+  }
+
+  /** /blame 命令：Git blame 集成 */
+  private handleBlame(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /blame <file> [line|start-end]${C.reset}`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const filePath = parts[0].startsWith('~')
+      ? path.join(os.homedir(), parts[0].slice(1))
+      : path.resolve(parts[0]);
+
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${filePath}${C.reset}`);
+      return;
+    }
+
+    // 解析行范围
+    let lineOpt = '';
+    if (parts[1]) {
+      const rangeMatch = parts[1].match(/^(\d+)(?:-(\d+))?$/);
+      if (!rangeMatch) {
+        console.log(`${C.error}无效行范围: ${parts[1]}（格式: 10 或 10-20）${C.reset}`);
+        return;
+      }
+      const start = parseInt(rangeMatch[1], 10);
+      const end = rangeMatch[2] ? parseInt(rangeMatch[2], 10) : start;
+      lineOpt = ` -L ${start},${end}`;
+    }
+
+    try {
+      const output = child_process.execSync(
+        `git blame "${filePath}"${lineOpt}`,
+        { encoding: 'utf-8', timeout: 10000, maxBuffer: 1024 * 1024 },
+      );
+
+      const lines = output.trim().split('\n');
+      const maxLines = 50;
+      const display = lines.slice(0, maxLines);
+
+      for (const line of display) {
+        // 颜色化：hash 用 dim，其余正常
+        const match = line.match(/^(\^?[a-f0-9]+)\s+(.*)$/);
+        if (match) {
+          console.log(`${C.dim}${match[1]}${C.reset} ${match[2]}`);
+        } else {
+          console.log(line);
+        }
+      }
+
+      if (lines.length > maxLines) {
+        console.log(`${C.dim}... 省略 ${lines.length - maxLines} 行（共 ${lines.length} 行）${C.reset}`);
+      }
+    } catch (err: any) {
+      if (err.message?.includes('not a git repository')) {
+        console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      } else {
+        console.log(`${C.error}git blame 失败: ${err.message?.split('\n')[0]}${C.reset}`);
+      }
+    }
   }
 
   /** /token 命令：token 用量分析 */
