@@ -15,6 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as child_process from 'node:child_process';
+import * as crypto from 'node:crypto';
 import { QueryEngine } from '../services/query_engine.js';
 import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
@@ -326,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -540,6 +541,7 @@ export class REPL {
             `    /replace    文件内文本替换（/replace [--apply] file pattern replacement）`,
             `    /bench      命令基准测试（/bench [N] <command>）`,
             `    /size       文件/目录大小分析（/size [path]）`,
+            `    /dupfind    查找重复文件（/dupfind [path]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -799,6 +801,11 @@ export class REPL {
       case '/size': {
         const arg = cmd.slice('/size'.length).trim();
         this.handleSize(arg);
+        break;
+      }
+      case '/dupfind': {
+        const arg = cmd.slice('/dupfind'.length).trim();
+        this.handleDupfind(arg);
         break;
       }
       case '/quit':
@@ -3260,6 +3267,93 @@ export class REPL {
       console.log(`  ${ext.padEnd(12)} ${String(info.count).padStart(5)} 文件  ${fmtSize(info.size).padStart(10)}  ${pct}%`);
     }
     console.log('');
+  }
+
+  /** /dupfind 命令：查找重复文件 */
+  private handleDupfind(arg: string): void {
+    const targetPath = arg
+      ? (path.isAbsolute(arg) ? arg : path.resolve(this.config.cwd, arg))
+      : this.config.cwd;
+
+    if (!fs.existsSync(targetPath)) {
+      console.log(`${C.error}路径不存在: ${targetPath}${C.reset}`);
+      return;
+    }
+
+    const IGNORE = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache']);
+    const hashMap = new Map<string, string[]>();
+
+    const fmtSize = (bytes: number) => {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    };
+
+    console.log(`${C.dim}扫描中...${C.reset}`);
+
+    const walk = (dir: string) => {
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (entry.isDirectory() && IGNORE.has(entry.name)) continue;
+        if (entry.name.startsWith('.') && entry.isDirectory()) continue;
+        const fp = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fp);
+        } else {
+          try {
+            const stat = fs.statSync(fp);
+            if (stat.size === 0) continue;
+            const content = fs.readFileSync(fp);
+            const hash = crypto.createHash('md5').update(content).digest('hex');
+            const existing = hashMap.get(hash) || [];
+            existing.push(fp);
+            hashMap.set(hash, existing);
+          } catch { /* skip */ }
+        }
+      }
+    };
+    walk(targetPath);
+
+    // 过滤出重复组
+    const duplicates: Array<{ hash: string; files: string[]; size: number }> = [];
+    for (const [hash, files] of hashMap) {
+      if (files.length > 1) {
+        const size = fs.statSync(files[0]).size;
+        duplicates.push({ hash, files, size });
+      }
+    }
+
+    if (duplicates.length === 0) {
+      console.log(`${C.toolRo}未找到重复文件${C.reset}`);
+      return;
+    }
+
+    // 按可回收空间排序
+    duplicates.sort((a, b) => (b.size * (b.files.length - 1)) - (a.size * (a.files.length - 1)));
+
+    let totalReclaimable = 0;
+    console.log(`\n${C.dim}找到 ${duplicates.length} 组重复文件:${C.reset}\n`);
+
+    for (let i = 0; i < Math.min(duplicates.length, 20); i++) {
+      const group = duplicates[i];
+      const reclaimable = group.size * (group.files.length - 1);
+      totalReclaimable += reclaimable;
+
+      console.log(`  ${C.dim}组 ${i + 1}${C.reset} (${fmtSize(group.size)} x ${group.files.length} 文件, 可回收 ${fmtSize(reclaimable)}):`);
+      for (const f of group.files) {
+        console.log(`    ${path.relative(targetPath, f)}`);
+      }
+    }
+
+    if (duplicates.length > 20) {
+      for (let i = 20; i < duplicates.length; i++) {
+        totalReclaimable += duplicates[i].size * (duplicates[i].files.length - 1);
+      }
+      console.log(`\n${C.dim}... 还有 ${duplicates.length - 20} 组${C.reset}`);
+    }
+
+    console.log(`\n${C.dim}总可回收空间: ${fmtSize(totalReclaimable)}${C.reset}\n`);
   }
 
   /** /token 命令：token 用量分析 */
