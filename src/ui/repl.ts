@@ -24,6 +24,7 @@ import { InputHistory } from './input_history.js';
 import { McpClient, McpToolAdapter } from '../services/mcp.js';
 import { AliasStore } from './alias_store.js';
 import { TemplateStore } from './template_store.js';
+import { TodoStore } from './todo_store.js';
 import { ConfigStore } from '../infra/config_store.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
@@ -72,6 +73,7 @@ export class REPL {
   private mcpClients = new Map<string, McpClient>();
   private aliasStore: AliasStore;
   private templateStore: TemplateStore;
+  private todoStore: TodoStore;
   private configStore: ConfigStore;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
@@ -98,6 +100,7 @@ export class REPL {
     this.inputHistory = new InputHistory(path.join(histDir, 'history.txt'));
     this.aliasStore = new AliasStore();
     this.templateStore = new TemplateStore();
+    this.todoStore = new TodoStore();
     this.configStore = new ConfigStore();
   }
 
@@ -187,7 +190,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -381,6 +384,7 @@ export class REPL {
             `    /copy        复制上次回复到剪贴板（/copy code 仅代码块）`,
             `    /stats       代码统计（文件数、行数、语言分布）`,
             `    /outline     文件结构大纲（/outline <file>）`,
+            `    /todo        待办管理（add/done/remove/list）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -555,6 +559,11 @@ export class REPL {
       case '/outline': {
         const arg = cmd.slice('/outline'.length).trim();
         this.handleOutline(arg);
+        break;
+      }
+      case '/todo': {
+        const arg = cmd.slice('/todo'.length).trim();
+        this.handleTodo(arg);
         break;
       }
       case '/quit':
@@ -1862,6 +1871,70 @@ export class REPL {
       const indentStr = '  '.repeat(Math.floor(item.indent / 2));
       console.log(`  ${C.dim}${String(item.line).padStart(4)}${C.reset} ${indentStr}${color}${item.kind}${C.reset} ${item.name}`);
     }
+  }
+
+  /** /todo 命令：待办管理 */
+  private handleTodo(arg: string): void {
+    if (!arg || arg === 'list') {
+      const items = this.todoStore.list();
+      if (items.length === 0) {
+        console.log(`${C.dim}无待办。使用 /todo add <text> 添加${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}待办列表（${this.todoStore.pending()}/${items.length} 待完成）：${C.reset}`);
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const mark = item.done ? `${C.toolRo}✓${C.reset}` : `${C.dim}○${C.reset}`;
+        const text = item.done ? `${C.dim}${item.text}${C.reset}` : item.text;
+        const age = this.formatAge(item.createdAt);
+        console.log(`  ${mark} ${String(i + 1).padStart(2)}. ${text} ${C.dim}(${age})${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('add ')) {
+      const text = arg.slice(4).trim();
+      if (!text) {
+        console.log(`${C.error}用法: /todo add <text>${C.reset}`);
+        return;
+      }
+      this.todoStore.add(text);
+      console.log(`✓ 待办已添加（共 ${this.todoStore.size()} 项）`);
+      return;
+    }
+
+    if (arg.startsWith('done ')) {
+      const n = parseInt(arg.slice(5).trim(), 10);
+      if (isNaN(n) || !this.todoStore.markDone(n - 1)) {
+        console.log(`${C.error}无效编号${C.reset}`);
+        return;
+      }
+      console.log(`✓ 已完成 #${n}`);
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const n = parseInt(arg.slice(7).trim(), 10);
+      if (isNaN(n) || !this.todoStore.remove(n - 1)) {
+        console.log(`${C.error}无效编号${C.reset}`);
+        return;
+      }
+      console.log(`✓ 已删除 #${n}`);
+      return;
+    }
+
+    console.log(`${C.error}用法: /todo [add|done|remove|list] <text|n>${C.reset}`);
+  }
+
+  private formatAge(ts: number): string {
+    const diff = Date.now() - ts;
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return '刚刚';
+    if (mins < 60) return `${mins}分钟前`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}小时前`;
+    const days = Math.floor(hours / 24);
+    return `${days}天前`;
   }
 
   /** /token 命令：token 用量分析 */
