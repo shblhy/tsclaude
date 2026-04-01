@@ -9,6 +9,7 @@ import type { Config } from '../infra/config.js';
 import { ReadTool } from './read_tool.js';
 import { BashTool } from './bash_tool.js';
 import { WriteTool } from './write_tool.js';
+import { EditTool } from './edit_tool.js';
 import { GlobTool } from './glob_tool.js';
 import { GrepTool } from './grep_tool.js';
 
@@ -25,6 +26,7 @@ export class ToolRegistry {
     if (!config.noTools) {
       this.register(new BashTool());
       this.register(new WriteTool());
+      this.register(new EditTool());
     }
   }
 
