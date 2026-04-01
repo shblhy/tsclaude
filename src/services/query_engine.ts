@@ -16,6 +16,7 @@ import { ToolRegistry } from '../tools/registry.js';
 import { PermissionChecker } from '../tools/permissions.js';
 import { PermissionRequest } from '../tools/base.js';
 import { buildClaudeMdPrompt } from './claudemd.js';
+import { collectEnvInfo } from './env_info.js';
 
 /** token 用量信息 */
 export class UsageInfo {
@@ -166,9 +167,17 @@ export class QueryEngine {
 
   private buildSystemPrompt(): string {
     const parts = [
-      '你是 tsclaude，一个 AI 编程助手。',
-      `当前工作目录: ${this.config.cwd}`,
+      '你是 tsclaude，一个 AI 编程助手。协助用户完成软件工程任务。',
+      '',
+      '# 环境信息',
+      collectEnvInfo(this.config.cwd),
+      '',
       `可用工具: ${this.toolRegistry.names().join(', ')}`,
+      '',
+      '# 行为准则',
+      '- 先读取文件再修改，理解现有代码后再建议修改',
+      '- 使用专用工具（Read/Write/Edit/Glob/Grep）而非 Bash 来操作文件',
+      '- 保持简洁，直接回答问题',
     ];
     const claudeMd = buildClaudeMdPrompt(this.config.cwd);
     if (claudeMd) {
