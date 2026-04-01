@@ -54,6 +54,8 @@ export class REPL {
   private apiCallCount = 0;
   private totalResponseMs   = 0;
   private turnCount         = 0;
+  private streaming         = false;
+  private streamAbort: AbortController | null = null;
 
   constructor(config: Config, apiKey: string) {
     this.config = config;
@@ -123,14 +125,20 @@ export class REPL {
       historySize: 500,
     });
 
-    // 处理 Ctrl+C
+    // 处理 Ctrl+C：流式响应期间取消，否则退出
     rl.on('SIGINT', () => {
+      if (this.streaming && this.streamAbort) {
+        this.streamAbort.abort();
+        this.streaming = false;
+        process.stdout.write(`${C.reset}\n${C.dim}⏹ 已取消${C.reset}\n\n`);
+        return;
+      }
       this.shutdown();
       rl.close();
       process.exit(0);
     });
 
-    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 退出，行尾 \\ 或 { 或 """ 多行输入${C.reset}\n`);
+    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 取消/退出，行尾 \\ 或 { 或 """ 多行输入${C.reset}\n`);
 
     // REPL 主循环（对应 Claude Code 的 useREPLInput hook）
     while (true) {
@@ -166,6 +174,8 @@ export class REPL {
       }
 
       // 流式渲染助手回复
+      this.streamAbort = new AbortController();
+      this.streaming = true;
       const spinner = this.startSpinner();
       const turnStart = Date.now();
       process.stdout.write(C.assist);
@@ -173,6 +183,8 @@ export class REPL {
       let turnOutputTokens = 0;
       try {
         for await (const chunk of this.engine.submit(input)) {
+          // 检查是否被取消
+          if (this.streamAbort?.signal.aborted) break;
           if (chunk instanceof PermissionRequest) {
             spinner.stop();
             // 暂停流，弹权限对话框，再恢复（对应 PermissionDialog 组件）
@@ -212,6 +224,8 @@ export class REPL {
         spinner.stop();
         process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
       } finally {
+        this.streaming = false;
+        this.streamAbort = null;
         const turnMs = Date.now() - turnStart;
         this.totalResponseMs += turnMs;
         this.turnCount++;
