@@ -226,6 +226,7 @@ export class REPL {
             `  /cost     显示 token 用量和预估费用`,
             `  /status   显示当前会话状态`,
             `  /tools    列出所有可用工具`,
+            `  /run      执行脚本文件（/run <file.txt>，每行一条消息）`,
             `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
@@ -277,6 +278,11 @@ export class REPL {
       case '/mcp': {
         const arg = cmd.slice('/mcp'.length).trim();
         await this.handleMcp(arg);
+        break;
+      }
+      case '/run': {
+        const arg = cmd.slice('/run'.length).trim();
+        await this.runScript(arg);
         break;
       }
       case '/quit':
@@ -491,6 +497,52 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /mcp list | connect <name> <cmd> [args] | disconnect <name>${C.reset}`);
+  }
+
+  /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
+  private async runScript(filePath: string): Promise<void> {
+    if (!filePath) {
+      console.log(`${C.error}用法: /run <file.txt>（文件中每行一条消息）${C.reset}`);
+      return;
+    }
+
+    const fullPath = path.isAbsolute(filePath) ? filePath : path.join(process.cwd(), filePath);
+    let content: string;
+    try {
+      content = fs.readFileSync(fullPath, 'utf-8');
+    } catch (e: any) {
+      console.log(`${C.error}读取失败: ${e.message}${C.reset}`);
+      return;
+    }
+
+    const lines = content.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    if (lines.length === 0) {
+      console.log(`${C.dim}脚本为空（空行和 # 注释行已忽略）${C.reset}`);
+      return;
+    }
+
+    console.log(`${C.dim}── /run: ${lines.length} 条消息，来自 ${filePath} ──${C.reset}\n`);
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      console.log(`${C.dim}[${i + 1}/${lines.length}]${C.reset} ${C.prompt}${line}${C.reset}`);
+      process.stdout.write(C.assist);
+
+      try {
+        for await (const chunk of this.engine.submit(line)) {
+          if (typeof chunk === 'string') {
+            process.stdout.write(chunk);
+          }
+          // 权限请求和工具调用信息在脚本模式下静默跳过
+        }
+      } catch (e: any) {
+        process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
+      }
+
+      process.stdout.write(C.reset + '\n\n');
+    }
+
+    console.log(`${C.dim}── /run 完成 ──${C.reset}`);
   }
 
   /** 等待指示器（旋转动画） */
