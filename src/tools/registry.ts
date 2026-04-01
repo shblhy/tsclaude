@@ -13,6 +13,7 @@ import { EditTool } from './edit_tool.js';
 import { GlobTool } from './glob_tool.js';
 import { GrepTool } from './grep_tool.js';
 import { NotebookEditTool } from './notebook_edit_tool.js';
+import { WebFetchTool } from './web_fetch_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -22,6 +23,7 @@ export class ToolRegistry {
     this.register(new ReadTool());
     this.register(new GlobTool());
     this.register(new GrepTool());
+    this.register(new WebFetchTool());
 
     // 写操作工具：noTools 模式下不注册
     if (!config.noTools) {
@@ -34,6 +36,13 @@ export class ToolRegistry {
 
   register(tool: Tool): void {
     this.tools.set(tool.name, tool);
+  }
+
+  /** 动态注册 MCP 工具适配器（在 McpClient.connect() 后调用） */
+  registerAll(tools: Tool[]): void {
+    for (const t of tools) {
+      this.tools.set(t.name, t);
+    }
   }
 
   get(name: string): Tool | undefined {
@@ -53,3 +62,4 @@ export class ToolRegistry {
     }));
   }
 }
+

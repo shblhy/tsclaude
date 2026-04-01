@@ -160,7 +160,7 @@ export class QueryEngine {
     }
 
     yield new ToolCallInfo(name, input, 'start');
-    const result = tool.execute(input);
+    const result = await Promise.resolve(tool.execute(input) as unknown as Promise<import('../tools/base.js').ToolResult> | import('../tools/base.js').ToolResult);
     yield new ToolCallInfo(name, input, 'end', result.content, result.isError);
     return result;
   }
