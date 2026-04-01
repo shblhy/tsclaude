@@ -72,11 +72,15 @@ export class QueryEngine {
   async *submit(prompt: string): AsyncGenerator<QueryChunk> {
     this.messages.push({ role: 'user', content: prompt });
 
-    // 自动 compact：当消息 token 估算超过阈值时自动压缩
-    this.maybeAutoCompact();
-
     for (let turn = 0; turn < this.config.maxTurns; turn++) {
-      const { text, rawContent, toolCalls } = yield* this.callApi();
+      const { text, rawContent, toolCalls, inputTokens } = yield* this.callApi();
+
+      // 自动 compact：基于 API 返回的实际 inputTokens
+      const threshold = this.config.autoCompactThreshold;
+      if (threshold > 0 && inputTokens > threshold && this.messages.length > 4) {
+        this.compact();
+        yield `\n⚡ 上下文已自动压缩（inputTokens: ${inputTokens} 超过阈值 ${threshold}）\n`;
+      }
 
       // 没有工具调用：本轮结束
       if (!toolCalls.length) {
@@ -156,6 +160,7 @@ export class QueryEngine {
     let text = '';
     let rawContent: import('@anthropic-ai/sdk/resources.js').ContentBlock[] = [];
     const toolCalls: Array<{ id?: string; name?: string; input?: Record<string, unknown> }> = [];
+    let lastInputTokens = 0;
 
     for await (const chunk of this.apiClient.stream({
       model:    this.config.model,
@@ -171,11 +176,12 @@ export class QueryEngine {
       } else if (chunk.type === 'tool_use') {
         toolCalls.push(chunk);
       } else if (chunk.type === 'usage' && chunk.usage) {
+        lastInputTokens = chunk.usage.inputTokens;
         yield new UsageInfo(chunk.usage.inputTokens, chunk.usage.outputTokens);
       }
     }
 
-    return { text, rawContent, toolCalls };
+    return { text, rawContent, toolCalls, inputTokens: lastInputTokens };
   }
 
   /**
@@ -331,12 +337,4 @@ export class QueryEngine {
     return Math.ceil(chars / 4);
   }
 
-  /** 当估算 token 超过阈值时自动 compact */
-  private maybeAutoCompact(): void {
-    const TOKEN_THRESHOLD = 150_000; // Claude 上下文 200k，留 50k 余量
-    const estimated = this.estimateTokens();
-    if (estimated > TOKEN_THRESHOLD && this.messages.length > 4) {
-      this.compact();
-    }
-  }
 }

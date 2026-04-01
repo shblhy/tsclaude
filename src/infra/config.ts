@@ -23,6 +23,8 @@ export interface Config {
   permissionMode: 'default' | 'plan' | 'bypassPermissions';
   noTools: boolean;
   mcpServers: Record<string, McpServerConfig>;
+  /** 自动压缩阈值（inputTokens），默认 80000，0 表示禁用 */
+  autoCompactThreshold: number;
 }
 
 export function loadConfig(): Config {
@@ -33,6 +35,7 @@ export function loadConfig(): Config {
     permissionMode: 'default',
     noTools: false,
     mcpServers: {},
+    autoCompactThreshold: 80000,
   };
 
   // 层1：项目配置文件（.tsclaude/settings.json）
