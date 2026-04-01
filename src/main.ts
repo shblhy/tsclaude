@@ -16,12 +16,14 @@ program
   .option('--model <model>', '指定模型（如 claude-sonnet-4-6）')
   .option('--no-tools',      '禁用所有工具（纯对话模式）')
   .option('-p, --print <prompt>', '非交互模式：执行单个 prompt 后退出')
+  .option('-c, --continue',       '恢复上次会话继续对话')
   .parse();
 
 const opts = program.opts<{
   model?:    string;
   tools:     boolean;
   print?:    string;
+  continue?: boolean;
 }>();
 
 async function main() {
@@ -58,6 +60,9 @@ async function main() {
   // ── 完整启动：交互式 REPL（第2层）───────────────────────────
   const { REPL } = await import('./ui/repl.js');
   const repl = new REPL(config, apiKey);
+  if (opts.continue) {
+    repl.autoResume();
+  }
   await repl.run();
 }
 

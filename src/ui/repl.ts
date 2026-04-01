@@ -39,6 +39,18 @@ export class REPL {
     this.sessionStore = new SessionStore(config.cwd);
   }
 
+  /** --continue 模式：启动前自动恢复上次会话 */
+  autoResume(): void {
+    const messages = this.sessionStore.load();
+    if (messages) {
+      this.engine.restoreMessages(messages);
+      const info = this.sessionStore.info();
+      console.log(`✓ 已恢复上次会话（${info?.messageCount ?? 0} 条消息）\n`);
+    } else {
+      console.log('无可恢复的会话，开始新对话\n');
+    }
+  }
+
   async run(): Promise<void> {
     const rl = readline.createInterface({
       input:  process.stdin,
