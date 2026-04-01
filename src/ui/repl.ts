@@ -25,6 +25,7 @@ import { McpClient, McpToolAdapter } from '../services/mcp.js';
 import { AliasStore } from './alias_store.js';
 import { TemplateStore } from './template_store.js';
 import { TodoStore } from './todo_store.js';
+import { SnippetStore } from './snippet_store.js';
 import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
 
@@ -75,6 +76,7 @@ export class REPL {
   private aliasStore: AliasStore;
   private templateStore: TemplateStore;
   private todoStore: TodoStore;
+  private snippetStore: SnippetStore;
   private configStore: ConfigStore;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
@@ -102,6 +104,7 @@ export class REPL {
     this.aliasStore = new AliasStore();
     this.templateStore = new TemplateStore();
     this.todoStore = new TodoStore();
+    this.snippetStore = new SnippetStore();
     this.configStore = new ConfigStore();
   }
 
@@ -191,7 +194,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -387,6 +390,7 @@ export class REPL {
             `    /outline     文件结构大纲（/outline <file>）`,
             `    /todo        待办管理（add/done/remove/list）`,
             `    /compare     文件对比（/compare <file1> <file2>）`,
+            `    /snippet     代码片段管理（save/list/show/use/remove）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -571,6 +575,11 @@ export class REPL {
       case '/compare': {
         const arg = cmd.slice('/compare'.length).trim();
         this.handleCompare(arg);
+        break;
+      }
+      case '/snippet': {
+        const arg = cmd.slice('/snippet'.length).trim();
+        this.handleSnippet(arg);
         break;
       }
       case '/quit':
@@ -2000,6 +2009,81 @@ export class REPL {
     } catch (err: any) {
       console.log(`${C.error}读取文件失败: ${err.message}${C.reset}`);
     }
+  }
+
+  /** /snippet 命令：代码片段管理 */
+  private handleSnippet(arg: string): void {
+    if (!arg || arg === 'list') {
+      const items = this.snippetStore.list();
+      if (items.length === 0) {
+        console.log(`${C.dim}无片段。使用 /snippet save <name> <code> 保存${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}代码片段（共 ${items.length} 个）：${C.reset}`);
+      for (const item of items) {
+        const lang = item.language ? ` [${item.language}]` : '';
+        const preview = item.content.length > 50 ? item.content.slice(0, 50) + '...' : item.content;
+        console.log(`  ${C.toolRo}${item.name}${C.reset}${C.dim}${lang}${C.reset} — ${preview}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('save ')) {
+      const rest = arg.slice(5).trim();
+      const spaceIdx = rest.indexOf(' ');
+      if (spaceIdx < 0) {
+        console.log(`${C.error}用法: /snippet save <name> <code>${C.reset}`);
+        return;
+      }
+      const name = rest.slice(0, spaceIdx);
+      const content = rest.slice(spaceIdx + 1).trim();
+      // 自动检测语言（简单启发式）
+      let lang = '';
+      if (content.includes('function ') || content.includes('const ') || content.includes('=>')) lang = 'ts';
+      else if (content.includes('def ') || content.includes('import ')) lang = 'py';
+      else if (content.includes('func ') || content.includes('package ')) lang = 'go';
+
+      this.snippetStore.save(name, content, lang);
+      console.log(`✓ 片段 "${name}" 已保存（共 ${this.snippetStore.size()} 个）`);
+      return;
+    }
+
+    if (arg.startsWith('show ')) {
+      const name = arg.slice(5).trim();
+      const s = this.snippetStore.get(name);
+      if (!s) {
+        console.log(`${C.error}片段 "${name}" 不存在${C.reset}`);
+        return;
+      }
+      const lang = s.language ? ` [${s.language}]` : '';
+      console.log(`${C.dim}--- ${s.name}${lang} ---${C.reset}`);
+      console.log(s.content);
+      return;
+    }
+
+    if (arg.startsWith('use ')) {
+      const name = arg.slice(4).trim();
+      const s = this.snippetStore.get(name);
+      if (!s) {
+        console.log(`${C.error}片段 "${name}" 不存在${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}片段内容已输出，请复制使用：${C.reset}`);
+      console.log(s.content);
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const name = arg.slice(7).trim();
+      if (!this.snippetStore.remove(name)) {
+        console.log(`${C.error}片段 "${name}" 不存在${C.reset}`);
+        return;
+      }
+      console.log(`✓ 片段 "${name}" 已删除`);
+      return;
+    }
+
+    console.log(`${C.error}用法: /snippet [save|list|show|use|remove] <name> [code]${C.reset}`);
   }
 
   /** /token 命令：token 用量分析 */
