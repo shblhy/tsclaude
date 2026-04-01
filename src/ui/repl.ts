@@ -77,6 +77,10 @@ export class REPL {
   private templateStore: TemplateStore;
   private todoStore: TodoStore;
   private snippetStore: SnippetStore;
+  private timerStart: number = 0;
+  private timerRunning: boolean = false;
+  private timerElapsed: number = 0;
+  private timerLaps: Array<{ name: string; elapsed: number }> = [];
   private configStore: ConfigStore;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
@@ -194,7 +198,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -391,6 +395,7 @@ export class REPL {
             `    /todo        待办管理（add/done/remove/list）`,
             `    /compare     文件对比（/compare <file1> <file2>）`,
             `    /snippet     代码片段管理（save/list/show/use/remove）`,
+            `    /timer       会话计时器（start/stop/reset/lap）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -580,6 +585,11 @@ export class REPL {
       case '/snippet': {
         const arg = cmd.slice('/snippet'.length).trim();
         this.handleSnippet(arg);
+        break;
+      }
+      case '/timer': {
+        const arg = cmd.slice('/timer'.length).trim();
+        this.handleTimer(arg);
         break;
       }
       case '/quit':
@@ -2084,6 +2094,84 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /snippet [save|list|show|use|remove] <name> [code]${C.reset}`);
+  }
+
+  /** 格式化毫秒为可读时间 */
+  private formatDuration(ms: number): string {
+    const secs = Math.floor(ms / 1000);
+    const mins = Math.floor(secs / 60);
+    const hours = Math.floor(mins / 60);
+    if (hours > 0) return `${hours}h ${mins % 60}m ${secs % 60}s`;
+    if (mins > 0) return `${mins}m ${secs % 60}s`;
+    return `${secs}s`;
+  }
+
+  /** 获取当前计时器经过时间 */
+  private getTimerElapsed(): number {
+    if (this.timerRunning) return this.timerElapsed + (Date.now() - this.timerStart);
+    return this.timerElapsed;
+  }
+
+  /** /timer 命令：会话计时器 */
+  private handleTimer(arg: string): void {
+    if (!arg) {
+      const elapsed = this.getTimerElapsed();
+      const status = this.timerRunning ? `${C.toolRo}运行中${C.reset}` : `${C.dim}已停止${C.reset}`;
+      console.log(`${C.dim}计时器: ${this.formatDuration(elapsed)} [${status}${C.dim}]${C.reset}`);
+      if (this.timerLaps.length > 0) {
+        console.log(`${C.dim}分段记录（${this.timerLaps.length} 个）：${C.reset}`);
+        for (let i = 0; i < this.timerLaps.length; i++) {
+          const lap = this.timerLaps[i];
+          console.log(`  ${String(i + 1).padStart(2)}. ${lap.name} — ${this.formatDuration(lap.elapsed)}`);
+        }
+      }
+      return;
+    }
+
+    if (arg === 'start') {
+      if (this.timerRunning) {
+        console.log(`${C.dim}计时器已在运行中${C.reset}`);
+        return;
+      }
+      this.timerStart = Date.now();
+      this.timerRunning = true;
+      console.log(`✓ 计时器已开始`);
+      return;
+    }
+
+    if (arg === 'stop') {
+      if (!this.timerRunning) {
+        console.log(`${C.dim}计时器未在运行${C.reset}`);
+        return;
+      }
+      this.timerElapsed += Date.now() - this.timerStart;
+      this.timerRunning = false;
+      console.log(`✓ 计时器已停止 — ${this.formatDuration(this.timerElapsed)}`);
+      return;
+    }
+
+    if (arg === 'reset') {
+      this.timerStart = 0;
+      this.timerRunning = false;
+      this.timerElapsed = 0;
+      this.timerLaps = [];
+      console.log(`✓ 计时器已重置`);
+      return;
+    }
+
+    if (arg === 'lap' || arg.startsWith('lap ')) {
+      if (!this.timerRunning && this.timerElapsed === 0) {
+        console.log(`${C.error}请先启动计时器: /timer start${C.reset}`);
+        return;
+      }
+      const name = arg.startsWith('lap ') ? arg.slice(4).trim() : `Lap ${this.timerLaps.length + 1}`;
+      const elapsed = this.getTimerElapsed();
+      this.timerLaps.push({ name, elapsed });
+      console.log(`✓ ${name} — ${this.formatDuration(elapsed)}`);
+      return;
+    }
+
+    console.log(`${C.error}用法: /timer [start|stop|reset|lap [name]]${C.reset}`);
   }
 
   /** /token 命令：token 用量分析 */
