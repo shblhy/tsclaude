@@ -23,6 +23,7 @@ export interface StreamParams {
   messages: MessageParam[];
   tools:    Array<{ name: string; description: string; input_schema: object }>;
   maxTokens?: number;
+  onRetry?: (attempt: number, delay: number, error: any) => void;
 }
 
 export class APIClient {
@@ -44,9 +45,12 @@ export class APIClient {
         yield* this.doStream(params);
         return;
       } catch (e: any) {
-        const isRetryable = e.status === 429 || e.status === 529 || e.status >= 500 || e.code === 'ECONNRESET';
+        const status = e.status || e.statusCode;
+        const isRetryable = status === 429 || status === 529 ||
+          e.code === 'ECONNRESET' || e.code === 'ECONNREFUSED' || e.code === 'ETIMEDOUT';
         if (!isRetryable || attempt === maxRetries) throw e;
-        const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
+        const delay = Math.min(1000 * Math.pow(2, attempt), 8000);
+        params.onRetry?.(attempt + 1, delay, e);
         await new Promise(r => setTimeout(r, delay));
       }
     }

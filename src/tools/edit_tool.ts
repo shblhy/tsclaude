@@ -30,7 +30,20 @@ export class EditTool implements Tool {
     const fp = filePath.split('/').slice(-2).join('/');
     const oldStr = String(input['old_string'] || '');
     const newStr = String(input['new_string'] || '');
-    const diff = simpleUnifiedDiff(fp, oldStr, newStr);
+
+    // 尝试读取实际文件，获取真实行号
+    let startLine = 1;
+    try {
+      if (filePath && fs.existsSync(filePath)) {
+        const content = fs.readFileSync(filePath, 'utf-8');
+        const idx = content.indexOf(oldStr);
+        if (idx >= 0) {
+          startLine = content.slice(0, idx).split('\n').length;
+        }
+      }
+    } catch { /* 忽略读取失败 */ }
+
+    const diff = simpleUnifiedDiff(fp, oldStr, newStr, startLine);
     return `编辑 ${fp}\n${diff}`;
   }
 

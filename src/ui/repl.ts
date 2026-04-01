@@ -13,6 +13,7 @@
 import * as readline from 'node:readline';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as os from 'node:os';
 import * as child_process from 'node:child_process';
 import { QueryEngine } from '../services/query_engine.js';
 import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
@@ -36,6 +37,29 @@ const C = {
   toolRw: '\x1b[0;33m',             // 黄色：写操作工具名
   reset:  '\x1b[0m',
 } as const;
+
+/** 根据错误类型生成友好的错误消息 */
+function formatApiError(error: any): string {
+  const msg = error.message || String(error);
+  const statusCode = error.status || error.statusCode;
+
+  if (statusCode === 401 || msg.includes('401') || msg.includes('authentication')) {
+    return 'API key 无效或未设置。请检查 ANTHROPIC_API_KEY 环境变量。';
+  }
+  if (statusCode === 429 || msg.includes('429') || msg.includes('rate limit')) {
+    return '请求过于频繁，已触发限速。请稍后重试。';
+  }
+  if (statusCode === 529 || msg.includes('529') || msg.includes('overloaded')) {
+    return 'API 服务过载。请稍后重试。';
+  }
+  if (msg.includes('context') && (msg.includes('length') || msg.includes('exceeded') || msg.includes('too long'))) {
+    return '对话上下文过长。建议使用 /compact 压缩历史或 /clear 清空对话。';
+  }
+  if (msg.includes('ECONNREFUSED') || msg.includes('ENOTFOUND') || msg.includes('network') || msg.includes('timeout')) {
+    return '网络连接失败。请检查网络连接或 API 端点配置。';
+  }
+  return `API 错误: ${msg}`;
+}
 
 /** 只读工具集合 */
 const READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'ListFiles', 'WebFetch', 'GetEnv']);
@@ -61,6 +85,10 @@ export class REPL {
   constructor(config: Config, apiKey: string) {
     this.config = config;
     this.engine = new QueryEngine(config, apiKey);
+    this.engine.onRetry = (attempt, delay, error) => {
+      const status = error.status || error.statusCode || '';
+      process.stdout.write(`\n${C.warn}⟳ 重试 ${attempt}/3（${status ? `HTTP ${status}, ` : ''}${(delay / 1000).toFixed(0)}s 后重试）${C.reset}\n`);
+    };
     this.sessionStore = new SessionStore(config.cwd);
     const histDir = path.join(process.env['HOME'] || '/tmp', '.tsclaude');
     this.inputHistory = new InputHistory(path.join(histDir, 'history.txt'));
@@ -148,6 +176,17 @@ export class REPL {
       terminal: true,
       history: this.inputHistory.entries(),
       historySize: 500,
+      completer: (line: string) => {
+        if (!line.startsWith('/')) return [[], line];
+        const commands = [
+          '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
+          '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
+          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/cost', '/status', '/run', '/quit',
+        ];
+        const matches = commands.filter(c => c.startsWith(line));
+        return [matches, line];
+      },
     });
 
     // 处理 Ctrl+C：流式响应期间取消，否则退出
@@ -248,7 +287,7 @@ export class REPL {
         }
       } catch (e: any) {
         spinner.stop();
-        process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
+        process.stdout.write(`${C.reset}\n${C.error}${formatApiError(e)}${C.reset}`);
       } finally {
         this.streaming = false;
         this.streamAbort = null;
@@ -265,6 +304,11 @@ export class REPL {
           );
         }
         process.stdout.write('\n');
+        // 自动压缩：当输入 token 超过阈值时自动触发
+        if (this.config.autoCompactThreshold > 0 && turnInputTokens >= this.config.autoCompactThreshold) {
+          process.stdout.write(`${C.warn}⟳ 上下文接近容量上限（${turnInputTokens.toLocaleString()} tokens），自动压缩中...${C.reset}\n`);
+          this.compact();
+        }
         // 自动保存会话
         this.sessionStore.save(this.engine.getMessages());
       }
@@ -281,32 +325,47 @@ export class REPL {
         console.log(
           [
             `${C.dim}可用命令：${C.reset}`,
-            `  /help     显示此帮助`,
-            `  /clear    清空对话历史`,
-            `  /compact  压缩对话历史（保留摘要）`,
-            `  /resume   恢复上次会话`,
-            `  /history  查看对话历史摘要`,
-            `  /model    查看或切换模型（如 /model claude-sonnet-4-6）`,
-            `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
-            `  /cost     显示 token 用量和预估费用`,
-            `  /status   显示当前会话状态`,
-            `  /tools    列出所有可用工具`,
-            `  /run      执行脚本文件（/run <file.txt>，每行一条消息）`,
-            `  /search   搜索对话历史（/search <keyword>）`,
-            `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
-            `  /alias    自定义命令别名（add / list / remove）`,
-            `  /config   查看或修改运行时配置（list / set / reset）`,
-            `  /diff     显示 git diff（--staged / <file>）`,
-            `  /context  将文件内容添加到对话上下文（/context <file>）`,
-            `  /undo     撤销最后一轮对话`,
-            `  /retry    重新发送最后一条消息`,
-            `  /doctor   诊断环境配置`,
-            `  /log      显示 git 提交历史（/log [n] [file]）`,
-            `  /commit   快捷 git commit（/commit <message>）`,
-            `  /branch   git 分支管理（/branch [-c|-d] [name]）`,
-            `  /stash    git stash 管理（/stash [list|pop|drop]）`,
-            `  /export   导出对话历史为 Markdown 文件`,
-            `  /quit     退出`,
+            ``,
+            `  ${C.assist}会话管理:${C.reset}`,
+            `    /help        显示此帮助`,
+            `    /clear       清空对话历史`,
+            `    /compact     压缩对话历史（保留摘要）`,
+            `    /resume      恢复上次会话`,
+            `    /history     查看对话历史摘要`,
+            `    /sessions    列出历史会话（load <id> 加载）`,
+            `    /search      搜索对话历史（/search <keyword>）`,
+            `    /undo        撤销最后一轮对话`,
+            `    /retry       重新发送最后一条消息`,
+            `    /export      导出对话历史为 Markdown`,
+            ``,
+            `  ${C.assist}Git 操作:${C.reset}`,
+            `    /diff        显示 git diff（--staged / <file>）`,
+            `    /log         显示提交历史（/log [n] [file]）`,
+            `    /commit      快捷 git commit（/commit <msg>）`,
+            `    /branch      分支管理（-c 创建 / -d 删除）`,
+            `    /stash       stash 管理（list / pop / drop）`,
+            ``,
+            `  ${C.assist}配置与工具:${C.reset}`,
+            `    /model       查看或切换模型`,
+            `    /config      运行时配置（list / set / reset）`,
+            `    /alias       命令别名（add / list / remove）`,
+            `    /tools       列出所有可用工具`,
+            `    /mcp         MCP 服务器管理`,
+            `    /doctor      诊断环境配置`,
+            ``,
+            `  ${C.assist}其他:${C.reset}`,
+            `    /context     将文件内容添加到对话上下文`,
+            `    /grep        搜索代码（/grep <pattern> [path]）`,
+            `    /find        搜索文件（/find <pattern>）`,
+            `    /cat         查看文件（/cat <file> [start:end]）`,
+            `    /env         显示环境信息`,
+            `    /token       token 用量分析`,
+            `    /cost        显示 token 用量和预估费用`,
+            `    /status      显示当前会话状态`,
+            `    /run         执行脚本文件（每行一条消息）`,
+            `    /quit        退出`,
+            ``,
+            `  ${C.dim}快捷键: Ctrl+C 取消/退出  行尾 \\ 或 { 或 """ 多行输入${C.reset}`,
           ].join('\n'),
         );
         break;
@@ -413,6 +472,27 @@ export class REPL {
         this.handleStash(arg);
         break;
       }
+      case '/grep': {
+        const arg = cmd.slice('/grep'.length).trim();
+        this.handleGrep(arg);
+        break;
+      }
+      case '/find': {
+        const arg = cmd.slice('/find'.length).trim();
+        this.handleFind(arg);
+        break;
+      }
+      case '/cat': {
+        const arg = cmd.slice('/cat'.length).trim();
+        this.handleCat(arg);
+        break;
+      }
+      case '/env':
+        this.handleEnv();
+        break;
+      case '/token':
+        this.handleToken();
+        break;
       case '/quit':
         this.shutdown();
         rl.close();
@@ -1169,7 +1249,217 @@ export class REPL {
     }
   }
 
+  /** /grep 命令：代码搜索 */
+  private handleGrep(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /grep <pattern> [path]${C.reset}`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const pattern = parts[0];
+    const searchPath = parts[1]
+      ? (path.isAbsolute(parts[1]) ? parts[1] : path.join(this.config.cwd, parts[1]))
+      : this.config.cwd;
+
+    try {
+      const result = child_process.execSync(
+        `grep -rn --include="*.ts" --include="*.js" --include="*.tsx" --include="*.jsx" --include="*.py" --include="*.go" --include="*.rs" --include="*.json" --include="*.md" -- ${JSON.stringify(pattern)} ${JSON.stringify(searchPath)}`,
+        { encoding: 'utf-8', maxBuffer: 1024 * 1024 },
+      );
+      const lines = result.trim().split('\n').filter(Boolean);
+      const maxLines = 30;
+      const display = lines.slice(0, maxLines);
+      const basePath = this.config.cwd + '/';
+
+      for (const line of display) {
+        const clean = line.startsWith(basePath) ? line.slice(basePath.length) : line;
+        const colonIdx = clean.indexOf(':');
+        if (colonIdx > 0) {
+          const filePart = clean.slice(0, colonIdx);
+          const rest = clean.slice(colonIdx);
+          console.log(`  ${C.toolRo}${filePart}${C.reset}${rest}`);
+        } else {
+          console.log(`  ${clean}`);
+        }
+      }
+
+      if (lines.length > maxLines) {
+        console.log(`${C.dim}  ... 还有 ${lines.length - maxLines} 个匹配（共 ${lines.length} 个）${C.reset}`);
+      }
+      console.log(`${C.dim}共 ${lines.length} 个匹配${C.reset}`);
+
+      // 将结果添加到上下文
+      const contextLines = display.map(l => l.startsWith(basePath) ? l.slice(basePath.length) : l);
+      this.engine.addContext(`grep 搜索 "${pattern}" 结果:\n${contextLines.join('\n')}`);
+    } catch (e: any) {
+      if (e.status === 1) {
+        console.log(`${C.dim}未找到匹配: ${pattern}${C.reset}`);
+      } else {
+        console.log(`${C.error}搜索失败: ${e.message}${C.reset}`);
+      }
+    }
+  }
+
+  /** /find 命令：文件名搜索 */
+  private handleFind(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /find <pattern>  例: /find *.ts  /find config.json${C.reset}`);
+      return;
+    }
+
+    try {
+      const result = child_process.execSync(
+        `find ${JSON.stringify(this.config.cwd)} -type f -name ${JSON.stringify(arg)} ` +
+        `-not -path "*/node_modules/*" -not -path "*/.git/*" -not -path "*/dist/*" 2>/dev/null | head -n 30`,
+        { encoding: 'utf-8', maxBuffer: 1024 * 1024 },
+      );
+      const files = result.trim().split('\n').filter(Boolean);
+      const basePath = this.config.cwd + '/';
+
+      if (files.length === 0) {
+        console.log(`${C.dim}未找到匹配: ${arg}${C.reset}`);
+        return;
+      }
+
+      for (const f of files) {
+        const rel = f.startsWith(basePath) ? f.slice(basePath.length) : f;
+        console.log(`  ${C.toolRo}${rel}${C.reset}`);
+      }
+      console.log(`${C.dim}共 ${files.length} 个文件${C.reset}`);
+
+      // 添加到上下文
+      const relFiles = files.map(f => f.startsWith(basePath) ? f.slice(basePath.length) : f);
+      this.engine.addContext(`find "${arg}" 结果:\n${relFiles.join('\n')}`);
+    } catch {
+      console.log(`${C.dim}未找到匹配: ${arg}${C.reset}`);
+    }
+  }
+
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
+  /** /token 命令：token 用量分析 */
+  private handleToken(): void {
+    const msgs = this.engine.getMessages();
+    if (msgs.length === 0) {
+      console.log(`${C.dim}对话为空${C.reset}`);
+      return;
+    }
+
+    let total = 0;
+    let userTokens = 0;
+    let assistantTokens = 0;
+
+    console.log(`${C.dim}消息 token 估算（约 4 字符 = 1 token）：${C.reset}`);
+    for (let i = 0; i < msgs.length; i++) {
+      const msg = msgs[i];
+      let chars = 0;
+      let preview = '';
+      if (typeof msg.content === 'string') {
+        chars = msg.content.length;
+        preview = msg.content;
+      } else if (Array.isArray(msg.content)) {
+        for (const block of msg.content as Array<{ type: string; text?: string }>) {
+          if (block.text) { chars += block.text.length; preview += block.text + ' '; }
+          else chars += JSON.stringify(block).length;
+        }
+      }
+      const tokens = Math.ceil(chars / 4);
+      total += tokens;
+      if (msg.role === 'user') userTokens += tokens;
+      else assistantTokens += tokens;
+
+      preview = preview.trim();
+      if (preview.length > 50) preview = preview.slice(0, 47) + '...';
+      const role = msg.role === 'user' ? `${C.toolRo}用户${C.reset}` : `${C.assist}助手${C.reset}`;
+      const bar = '█'.repeat(Math.min(Math.ceil(tokens / 200), 30));
+      console.log(`  ${String(i + 1).padStart(3)} ${role} ${C.dim}${String(tokens).padStart(6)} tk${C.reset} ${C.warn}${bar}${C.reset} ${C.dim}${preview}${C.reset}`);
+    }
+
+    console.log('');
+    console.log(`  ${C.dim}估算总计: ${total.toLocaleString()} tokens（用户 ${userTokens.toLocaleString()} / 助手 ${assistantTokens.toLocaleString()}）${C.reset}`);
+    console.log(`  ${C.dim}实际用量: ${this.totalInputTokens.toLocaleString()} in / ${this.totalOutputTokens.toLocaleString()} out（累计 ${(this.totalInputTokens + this.totalOutputTokens).toLocaleString()}）${C.reset}`);
+    if (this.config.autoCompactThreshold > 0) {
+      const pct = Math.round((this.totalInputTokens / this.config.autoCompactThreshold) * 100);
+      console.log(`  ${C.dim}上下文使用: ${pct}%（阈值 ${this.config.autoCompactThreshold.toLocaleString()}）${C.reset}`);
+    }
+  }
+
+  /** /env 命令：显示环境信息 */
+  private handleEnv(): void {
+    const info: Array<[string, string]> = [
+      ['Node.js', process.version],
+      ['平台', `${os.platform()} ${os.arch()}`],
+      ['OS', `${os.type()} ${os.release()}`],
+      ['模型', this.engine.getModel()],
+      ['工作目录', this.config.cwd],
+      ['权限模式', this.config.permissionMode],
+      ['最大轮次', String(this.config.maxTurns)],
+      ['自动压缩阈值', this.config.autoCompactThreshold > 0 ? `${this.config.autoCompactThreshold.toLocaleString()} tokens` : '禁用'],
+    ];
+    if (this.config.baseUrl) info.push(['API Base URL', this.config.baseUrl]);
+    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    info.push(['API Key', apiKey ? `已设置 (***${apiKey.slice(-4)})` : '未设置']);
+    const mcpCount = Object.keys(this.config.mcpServers).length;
+    info.push(['MCP 服务器', mcpCount > 0 ? `${mcpCount} 个` : '无']);
+
+    console.log(`${C.dim}环境信息：${C.reset}`);
+    const maxLen = Math.max(...info.map(i => i[0].length));
+    for (const [key, value] of info) {
+      console.log(`  ${C.toolRo}${key.padEnd(maxLen + 2)}${C.reset}${value}`);
+    }
+  }
+
+  /** /cat 命令：快速查看文件内容 */
+  private handleCat(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /cat <file> [start:end]  例: /cat src/main.ts 10:30${C.reset}`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const filePath = path.isAbsolute(parts[0]) ? parts[0] : path.join(this.config.cwd, parts[0]);
+    const range = parts[1];
+
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${filePath}${C.reset}`);
+      return;
+    }
+
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const allLines = content.split('\n');
+    const total = allLines.length;
+
+    let start = 1;
+    let end = total;
+
+    if (range) {
+      const rp = range.split(':');
+      if (rp.length === 2) {
+        start = Math.max(1, parseInt(rp[0]) || 1);
+        end = Math.min(total, parseInt(rp[1]) || total);
+      } else {
+        start = Math.max(1, parseInt(rp[0]) || 1);
+        end = Math.min(total, start + 30); // 默认显示 30 行
+      }
+    } else if (total > 50) {
+      end = 50;
+      console.log(`${C.dim}文件较长（${total} 行），显示前 50 行。使用 /cat ${parts[0]} 1:${total} 查看全部${C.reset}`);
+    }
+
+    const relPath = filePath.startsWith(this.config.cwd + '/') ? filePath.slice(this.config.cwd.length + 1) : filePath;
+    console.log(`${C.toolRo}── ${relPath} (${start}-${end}/${total}) ──${C.reset}`);
+
+    const selected = allLines.slice(start - 1, end);
+    for (let i = 0; i < selected.length; i++) {
+      const lineNum = String(start + i).padStart(4);
+      console.log(`${C.dim}${lineNum}${C.reset} │ ${selected[i]}`);
+    }
+
+    // 添加到上下文
+    const contextContent = selected.join('\n');
+    this.engine.addContext(`文件 ${relPath} (行 ${start}-${end}):\n\`\`\`\n${contextContent}\n\`\`\``);
+  }
+
   private async runScript(filePath: string): Promise<void> {
     if (!filePath) {
       console.log(`${C.error}用法: /run <file.txt>（文件中每行一条消息）${C.reset}`);
@@ -1311,26 +1601,52 @@ export class REPL {
       return;
     }
 
+    const cumTotal = this.totalInputTokens + this.totalOutputTokens;
     const lines: string[] = [
-      `# 对话导出`,
-      `> 导出时间: ${new Date().toLocaleString('zh-CN')}  `,
-      `> 消息数: ${msgs.length}`,
+      `# tsclaude 对话导出`,
+      '',
+      `| 项目 | 值 |`,
+      `|------|------|`,
+      `| 导出时间 | ${new Date().toLocaleString('zh-CN')} |`,
+      `| 模型 | ${this.engine.getModel()} |`,
+      `| 消息数 | ${msgs.length} |`,
+      `| Token 用量 | ${cumTotal.toLocaleString()} (${this.totalInputTokens.toLocaleString()} in / ${this.totalOutputTokens.toLocaleString()} out) |`,
+      `| 工作目录 | \`${this.config.cwd}\` |`,
+      '',
+      '---',
       '',
     ];
 
+    let turnNum = 0;
     for (const msg of msgs) {
-      const role = msg.role === 'user' ? '**用户**' : '**助手**';
+      if (msg.role === 'user') turnNum++;
+      const role = msg.role === 'user' ? `用户 (轮 ${turnNum})` : '助手';
       lines.push(`## ${role}\n`);
       if (typeof msg.content === 'string') {
         lines.push(msg.content);
       } else if (Array.isArray(msg.content)) {
-        for (const block of msg.content as Array<{ type: string; text?: string; name?: string }>) {
+        for (const block of msg.content as Array<{ type: string; text?: string; name?: string; input?: unknown; content?: unknown }>) {
           if (block.type === 'text') {
             lines.push(block.text ?? '');
           } else if (block.type === 'tool_use') {
-            lines.push(`> *工具调用: ${block.name}*`);
+            lines.push(`\n<details>\n<summary>🔧 工具调用: ${block.name}</summary>\n`);
+            if (block.input) {
+              lines.push('```json');
+              lines.push(JSON.stringify(block.input, null, 2));
+              lines.push('```');
+            }
+            lines.push('</details>\n');
           } else if (block.type === 'tool_result') {
-            lines.push(`> *工具结果*`);
+            const content = typeof block.content === 'string' ? block.content :
+              Array.isArray(block.content) ? (block.content as Array<{text?: string}>).map(c => c.text || '').join('\n') : '';
+            if (content) {
+              lines.push(`\n<details>\n<summary>📋 工具结果</summary>\n`);
+              lines.push('```');
+              lines.push(content.slice(0, 2000));
+              if (content.length > 2000) lines.push('... (已截断)');
+              lines.push('```');
+              lines.push('</details>\n');
+            }
           }
         }
       }
@@ -1341,7 +1657,7 @@ export class REPL {
     const fullPath = path.isAbsolute(filename) ? filename : path.join(process.cwd(), filename);
     try {
       fs.writeFileSync(fullPath, lines.join('\n'), 'utf-8');
-      console.log(`✓ 对话已导出到: ${fullPath}`);
+      console.log(`✓ 对话已导出到: ${fullPath}（${msgs.length} 条消息）`);
     } catch (e: any) {
       console.log(`${C.error}导出失败: ${e.message}${C.reset}`);
     }

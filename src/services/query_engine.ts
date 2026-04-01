@@ -57,6 +57,8 @@ export class QueryEngine {
   private messages:     MessageParam[] = [];
   /** 等待 UI 层填入的权限决策 */
   private pendingPerms = new Map<string, 'once' | 'session' | 'deny'>();
+  /** API 重试回调 */
+  onRetry?: (attempt: number, delay: number, error: any) => void;
 
   constructor(private config: Config, apiKey: string) {
     this.apiClient    = new APIClient(apiKey, config.baseUrl);
@@ -170,6 +172,7 @@ export class QueryEngine {
       messages: this.messages,
       tools:    this.toolRegistry.getSchema(),
       maxTokens: this.getMaxTokens(),
+      onRetry: this.onRetry,
     })) {
       if (chunk.type === 'text' && chunk.text) {
         text += chunk.text;
@@ -290,6 +293,12 @@ export class QueryEngine {
   /** 获取当前对话历史（供持久化使用） */
   getMessages(): MessageParam[] {
     return this.messages;
+  }
+
+  /** 添加上下文信息到对话（作为 user 消息） */
+  addContext(text: string): void {
+    this.messages.push({ role: 'user', content: `[上下文信息]\n${text}` });
+    this.messages.push({ role: 'assistant', content: '已收到上下文信息。' });
   }
 
   /** 恢复对话历史 */
