@@ -21,9 +21,32 @@ export function collectEnvInfo(cwd: string): string {
   const gitBranch = run('git rev-parse --abbrev-ref HEAD', cwd);
   if (gitBranch) {
     parts.push(`Git branch: ${gitBranch}`);
-    const isRepo = run('git rev-parse --is-inside-work-tree', cwd);
-    if (isRepo === 'true') {
-      parts.push('Git repo: yes');
+    parts.push('Git repo: yes');
+
+    // Git 用户
+    const gitUser = run('git config user.name', cwd);
+    if (gitUser) parts.push(`Git user: ${gitUser}`);
+
+    // 最近 3 条 commit
+    const recentCommits = run('git log --oneline -3 2>/dev/null', cwd);
+    if (recentCommits) {
+      parts.push(`Recent commits:\n${recentCommits}`);
+    }
+
+    // Git status 摘要
+    const statusShort = run('git status --short 2>/dev/null', cwd);
+    if (statusShort) {
+      const lines = statusShort.split('\n').filter(Boolean);
+      const modified = lines.filter(l => l.startsWith(' M') || l.startsWith('M ')).length;
+      const added = lines.filter(l => l.startsWith('A ') || l.startsWith('??')).length;
+      const deleted = lines.filter(l => l.startsWith('D ') || l.startsWith(' D')).length;
+      const summary = [`${lines.length} changed`];
+      if (modified) summary.push(`${modified} modified`);
+      if (added) summary.push(`${added} new`);
+      if (deleted) summary.push(`${deleted} deleted`);
+      parts.push(`Git status: ${summary.join(', ')}`);
+    } else {
+      parts.push('Git status: clean');
     }
   }
 
