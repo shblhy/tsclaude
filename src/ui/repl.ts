@@ -187,7 +187,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -378,6 +378,7 @@ export class REPL {
             `    /shell       执行 shell 命令（/shell <cmd> 或 !<cmd>）`,
             `    /template    提示词模板（save/use/list/remove）`,
             `    /cd          切换工作目录（/cd <path>，/cd - 返回上次）`,
+            `    /copy        复制上次回复到剪贴板（/copy code 仅代码块）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -539,6 +540,11 @@ export class REPL {
       case '/cd': {
         const arg = cmd.slice('/cd'.length).trim();
         this.handleCd(arg);
+        break;
+      }
+      case '/copy': {
+        const arg = cmd.slice('/copy'.length).trim();
+        this.handleCopy(arg);
         break;
       }
       case '/quit':
@@ -1644,6 +1650,59 @@ export class REPL {
     this.config.cwd = targetDir;
     process.chdir(targetDir);
     console.log(`${C.dim}→ ${targetDir}${C.reset}`);
+  }
+
+  /** /copy 命令：复制上次回复到剪贴板 */
+  private handleCopy(arg: string): void {
+    const msgs = this.engine.getMessages();
+    let lastAssistant = '';
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'assistant' && typeof msgs[i].content === 'string') {
+        lastAssistant = msgs[i].content as string;
+        break;
+      }
+    }
+
+    if (!lastAssistant) {
+      console.log(`${C.dim}无助手回复可复制${C.reset}`);
+      return;
+    }
+
+    let textToCopy = lastAssistant;
+
+    if (arg === 'code') {
+      // 仅提取代码块
+      const blocks: string[] = [];
+      const regex = /```(?:\w+)?\n([\s\S]*?)```/g;
+      let match;
+      while ((match = regex.exec(lastAssistant)) !== null) {
+        blocks.push(match[1].trim());
+      }
+      if (blocks.length === 0) {
+        console.log(`${C.dim}上次回复中没有代码块${C.reset}`);
+        return;
+      }
+      textToCopy = blocks.join('\n\n');
+    }
+
+    // 写入剪贴板
+    const clipCmd = process.platform === 'darwin' ? 'pbcopy'
+      : process.platform === 'linux' ? 'xclip -selection clipboard'
+      : process.platform === 'win32' ? 'clip' : null;
+
+    if (!clipCmd) {
+      console.log(`${C.error}不支持的平台: ${process.platform}${C.reset}`);
+      return;
+    }
+
+    try {
+      const { execSync } = require('node:child_process') as typeof import('node:child_process');
+      execSync(clipCmd, { input: textToCopy, encoding: 'utf-8' });
+      const preview = textToCopy.length > 60 ? textToCopy.slice(0, 57) + '...' : textToCopy.replace(/\n/g, '↵');
+      console.log(`✓ 已复制到剪贴板（${textToCopy.length} 字符）: ${C.dim}${preview}${C.reset}`);
+    } catch (e: any) {
+      console.log(`${C.error}复制失败: ${e.message}${C.reset}`);
+    }
   }
 
   /** /token 命令：token 用量分析 */
