@@ -225,7 +225,7 @@ export class REPL {
             `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
             `  /cost     显示 token 用量和预估费用`,
             `  /status   显示当前会话状态`,
-            `  /mcp     MCP 服务器管理（/mcp list, /mcp connect <name> <cmd>）`,
+            `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -453,7 +453,25 @@ export class REPL {
       return;
     }
 
-    console.log(`${C.error}用法: /mcp list 或 /mcp connect <server-name> <command> [args...]${C.reset}`);
+    if (arg.startsWith('disconnect ')) {
+      const serverName = arg.slice('disconnect '.length).trim();
+      if (!serverName) {
+        console.log(`${C.error}用法: /mcp disconnect <server-name>${C.reset}`);
+        return;
+      }
+      const client = this.mcpClients.get(serverName);
+      if (!client) {
+        console.log(`${C.error}MCP 服务器 ${serverName} 未连接${C.reset}`);
+        return;
+      }
+      try { client.disconnect(); } catch { /* ignore */ }
+      this.mcpClients.delete(serverName);
+      const removed = this.engine.getToolRegistry().removeByPrefix(`mcp__${serverName}__`);
+      console.log(`✓ MCP ${serverName} 已断开，移除 ${removed} 个工具`);
+      return;
+    }
+
+    console.log(`${C.error}用法: /mcp list | connect <name> <cmd> [args] | disconnect <name>${C.reset}`);
   }
 
   /** 等待指示器（旋转动画） */

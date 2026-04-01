@@ -55,6 +55,18 @@ export class ToolRegistry {
     return [...this.tools.keys()];
   }
 
+  /** 移除名称以指定前缀开头的所有工具（用于 MCP 断开时清理） */
+  removeByPrefix(prefix: string): number {
+    let count = 0;
+    for (const name of [...this.tools.keys()]) {
+      if (name.startsWith(prefix)) {
+        this.tools.delete(name);
+        count++;
+      }
+    }
+    return count;
+  }
+
   /** 序列化为 Anthropic API 的 tools 格式 */
   getSchema(): Array<{ name: string; description: string; input_schema: object }> {
     return [...this.tools.values()].map(t => ({
