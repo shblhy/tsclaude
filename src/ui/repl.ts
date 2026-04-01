@@ -266,7 +266,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -473,6 +473,7 @@ export class REPL {
             `    /watch       文件变化监视（list/stop）`,
             `    /blame       Git blame（/blame <file> [line-range]）`,
             `    /freq        文件词频分析（/freq <file> [top=20]）`,
+            `    /summarize   AI 总结当前对话（/summarize [last N]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -697,6 +698,11 @@ export class REPL {
       case '/freq': {
         const arg = cmd.slice('/freq'.length).trim();
         this.handleFreq(arg);
+        break;
+      }
+      case '/summarize': {
+        const arg = cmd.slice('/summarize'.length).trim();
+        await this.handleSummarize(arg);
         break;
       }
       case '/quit':
@@ -2624,6 +2630,67 @@ export class REPL {
       }
     } catch (err: any) {
       console.log(`${C.error}读取文件失败: ${err.message}${C.reset}`);
+    }
+  }
+
+  /** 从 MessageParam 提取文本 */
+  private extractMessageText(msg: any): string {
+    if (typeof msg.content === 'string') return msg.content;
+    if (Array.isArray(msg.content)) {
+      return msg.content
+        .filter((b: any) => b.type === 'text' && b.text)
+        .map((b: any) => b.text)
+        .join('\n');
+    }
+    return '';
+  }
+
+  /** /summarize 命令：AI 总结当前对话 */
+  private async handleSummarize(arg: string): Promise<void> {
+    const messages = this.engine.getMessages();
+    if (messages.length === 0) {
+      console.log(`${C.dim}对话为空，无内容可总结${C.reset}`);
+      return;
+    }
+
+    // 解析 last N
+    let msgs = messages;
+    let lastN = 0;
+    if (arg.startsWith('last')) {
+      const n = parseInt(arg.slice(4).trim(), 10) || 5;
+      lastN = n;
+      msgs = messages.slice(-n * 2);
+    }
+
+    // 构建摘要内容
+    const lines: string[] = [];
+    for (const msg of msgs) {
+      const text = this.extractMessageText(msg);
+      if (!text.trim()) continue;
+      const role = msg.role === 'user' ? '用户' : '助手';
+      const preview = text.length > 200 ? text.slice(0, 200) + '...' : text;
+      lines.push(`[${role}] ${preview}`);
+    }
+
+    if (lines.length === 0) {
+      console.log(`${C.dim}对话内容为空${C.reset}`);
+      return;
+    }
+
+    const summaryPrompt = `请用中文简明总结以下对话的要点（不超过5句话），直接给出总结，不要额外解释：\n\n${lines.join('\n\n')}`;
+
+    console.log(`${C.dim}正在生成${lastN ? `最近 ${lastN} 轮` : '全部'}对话摘要...${C.reset}`);
+
+    try {
+      process.stdout.write(C.assist);
+      for await (const chunk of this.engine.submit(summaryPrompt)) {
+        if (typeof chunk === 'string') {
+          process.stdout.write(chunk);
+        }
+      }
+      process.stdout.write(C.reset + '\n');
+    } catch (err: any) {
+      console.log(`${C.error}总结失败: ${err.message}${C.reset}`);
     }
   }
 
