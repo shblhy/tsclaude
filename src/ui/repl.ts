@@ -146,6 +146,8 @@ export class REPL {
             `  /clear    清空对话历史`,
             `  /compact  压缩对话历史（保留摘要）`,
             `  /resume   恢复上次会话`,
+            `  /history  查看对话历史摘要`,
+            `  /model    查看或切换模型（如 /model claude-sonnet-4-6）`,
             `  /quit     退出`,
           ].join('\n'),
         );
@@ -160,6 +162,19 @@ export class REPL {
       case '/resume':
         this.resume();
         break;
+      case '/history':
+        this.showHistory();
+        break;
+      case '/model': {
+        const arg = cmd.slice('/model'.length).trim();
+        if (arg) {
+          this.engine.setModel(arg);
+          console.log(`✓ 模型已切换为: ${arg}`);
+        } else {
+          console.log(`当前模型: ${this.engine.getModel()}`);
+        }
+        break;
+      }
       case '/quit':
         rl.close();
         process.exit(0);
@@ -197,6 +212,26 @@ export class REPL {
     }
     this.engine.restoreMessages(messages);
     console.log(`✓ 已恢复会话（${info.messageCount} 条消息，${info.timestamp}）`);
+  }
+
+  /** /history 命令：显示对话历史摘要 */
+  private showHistory(): void {
+    const msgs = this.engine.getMessages();
+    if (msgs.length === 0) {
+      console.log(`${C.dim}对话为空${C.reset}`);
+      return;
+    }
+    console.log(`${C.dim}对话历史（${msgs.length} 条消息）：${C.reset}`);
+    for (const msg of msgs) {
+      const role = msg.role === 'user' ? 'U' : 'A';
+      let preview = '';
+      if (typeof msg.content === 'string') {
+        preview = msg.content.slice(0, 80).replace(/\n/g, ' ');
+      } else if (Array.isArray(msg.content)) {
+        preview = `[${msg.content.length} blocks]`;
+      }
+      console.log(`  ${C.dim}${role}:${C.reset} ${preview}`);
+    }
   }
 
   /** 多行输入：行尾 \\ 续行 */

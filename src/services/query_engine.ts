@@ -200,6 +200,16 @@ export class QueryEngine {
     this.messages = [...messages];
   }
 
+  /** 获取当前模型 */
+  getModel(): string {
+    return this.config.model;
+  }
+
+  /** 切换模型 */
+  setModel(model: string): void {
+    this.config.model = model;
+  }
+
   /** 压缩对话：清空历史，插入一条摘要作为上下文 */
   compact(): { beforeCount: number; afterCount: number } {
     const beforeCount = this.messages.length;
