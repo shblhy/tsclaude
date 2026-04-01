@@ -326,7 +326,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -537,6 +537,7 @@ export class REPL {
             `    /tag         会话标签管理（/tag <name> / list / remove）`,
             `    /tree        目录树结构（/tree [path] [depth]）`,
             `    /chart       ASCII 数据图表（/chart bar|spark ...）`,
+            `    /replace    文件内文本替换（/replace [--apply] file pattern replacement）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -781,6 +782,11 @@ export class REPL {
       case '/chart': {
         const arg = cmd.slice('/chart'.length).trim();
         this.handleChart(arg);
+        break;
+      }
+      case '/replace': {
+        const arg = cmd.slice('/replace'.length).trim();
+        this.handleReplace(arg);
         break;
       }
       case '/quit':
@@ -2990,6 +2996,98 @@ export class REPL {
       }
       default:
         console.log(`${C.error}未知子命令: ${subCmd}。用法: /chart bar|spark ...${C.reset}`);
+    }
+  }
+
+  /** /replace 命令：文件内文本替换 */
+  private handleReplace(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法: /replace [--apply] [--regex] <file> <pattern> <replacement>${C.reset}`);
+      console.log(`${C.dim}  默认仅预览差异，加 --apply 实际写入文件${C.reset}`);
+      return;
+    }
+
+    // 解析参数
+    const tokens = arg.split(/\s+/);
+    let apply = false;
+    let useRegex = false;
+    const parts: string[] = [];
+
+    for (const token of tokens) {
+      if (token === '--apply') { apply = true; continue; }
+      if (token === '--regex') { useRegex = true; continue; }
+      parts.push(token);
+    }
+
+    if (parts.length < 3) {
+      console.log(`${C.error}参数不足。用法: /replace [--apply] [--regex] <file> <pattern> <replacement>${C.reset}`);
+      return;
+    }
+
+    const filePath = path.isAbsolute(parts[0]) ? parts[0] : path.resolve(this.config.cwd, parts[0]);
+    const pattern = parts[1];
+    const replacement = parts[2];
+
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${filePath}${C.reset}`);
+      return;
+    }
+
+    let content: string;
+    try {
+      content = fs.readFileSync(filePath, 'utf-8');
+    } catch (e) {
+      console.log(`${C.error}读取文件失败: ${e}${C.reset}`);
+      return;
+    }
+
+    // 执行替换
+    let count = 0;
+    let result: string;
+    if (useRegex) {
+      try {
+        const regex = new RegExp(pattern, 'g');
+        result = content.replace(regex, () => { count++; return replacement; });
+      } catch (e) {
+        console.log(`${C.error}无效正则: ${e}${C.reset}`);
+        return;
+      }
+    } else {
+      result = content;
+      while (result.includes(pattern)) {
+        result = result.replace(pattern, replacement);
+        count++;
+      }
+    }
+
+    if (count === 0) {
+      console.log(`${C.dim}未找到匹配项: "${pattern}"${C.reset}`);
+      return;
+    }
+
+    // 显示差异预览
+    const origLines = content.split('\n');
+    const modLines = result.split('\n');
+    const maxLen = Math.max(origLines.length, modLines.length);
+    console.log(`\n${C.dim}找到 ${count} 处匹配:${C.reset}`);
+
+    let shown = 0;
+    for (let i = 0; i < maxLen && shown < 20; i++) {
+      if (origLines[i] !== modLines[i]) {
+        console.log(`  ${C.error}- ${origLines[i] ?? ''}${C.reset}`);
+        console.log(`  ${C.toolRo}+ ${modLines[i] ?? ''}${C.reset}`);
+        shown++;
+      }
+    }
+    if (shown >= 20) {
+      console.log(`${C.dim}  ... 更多变化已省略${C.reset}`);
+    }
+
+    if (apply) {
+      fs.writeFileSync(filePath, result, 'utf-8');
+      console.log(`\n${C.toolRo}✓ 已写入 ${count} 处替换到 ${path.basename(filePath)}${C.reset}\n`);
+    } else {
+      console.log(`\n${C.dim}预览模式，加 --apply 实际写入${C.reset}\n`);
     }
   }
 
