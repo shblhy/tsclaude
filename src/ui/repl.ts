@@ -51,6 +51,7 @@ export class REPL {
 
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
+  private totalCacheReadTokens = 0;
   private apiCallCount = 0;
   private totalResponseMs   = 0;
   private turnCount         = 0;
@@ -197,6 +198,7 @@ export class REPL {
             turnOutputTokens += chunk.outputTokens;
             this.totalInputTokens  += chunk.inputTokens;
             this.totalOutputTokens += chunk.outputTokens;
+            this.totalCacheReadTokens += chunk.cacheReadTokens;
             this.apiCallCount++;
           } else if (chunk instanceof ToolCallInfo) {
             spinner.stop();
@@ -466,27 +468,42 @@ export class REPL {
       console.log(`${C.dim}本次会话暂无 API 调用${C.reset}`);
       return;
     }
-    // 以 Claude Sonnet 定价估算：$3/M input, $15/M output
-    const inputCost  = (this.totalInputTokens / 1_000_000) * 3;
-    const outputCost = (this.totalOutputTokens / 1_000_000) * 15;
-    const totalCost  = inputCost + outputCost;
+    // 根据模型选择定价
+    const model = this.engine.getModel();
+    const { inputPrice, outputPrice, cacheReadPrice, tier } = this.getModelPricing(model);
+    const inputCost  = (this.totalInputTokens / 1_000_000) * inputPrice;
+    const outputCost = (this.totalOutputTokens / 1_000_000) * outputPrice;
+    const cacheReadCost = (this.totalCacheReadTokens / 1_000_000) * cacheReadPrice;
+    const cacheSavings = (this.totalCacheReadTokens / 1_000_000) * (inputPrice - cacheReadPrice);
+    const totalCost  = inputCost + outputCost + cacheReadCost;
 
     const avgMs = this.turnCount > 0 ? Math.round(this.totalResponseMs / this.turnCount) : 0;
     const totalSec = (this.totalResponseMs / 1000).toFixed(1);
 
-    const model = this.engine.getModel();
-    console.log(
-      [
-        `${C.dim}─── 会话费用统计 ───${C.reset}`,
-        `  模型:    ${model}`,
-        `  API调用: ${this.apiCallCount} 次（${this.turnCount} 轮对话）`,
-        `  Input:   ${this.totalInputTokens.toLocaleString()} tokens  ($${inputCost.toFixed(4)})`,
-        `  Output:  ${this.totalOutputTokens.toLocaleString()} tokens  ($${outputCost.toFixed(4)})`,
-        `  预估总计: $${totalCost.toFixed(4)}`,
-        `  耗时:    ${totalSec}s 总计，${avgMs}ms 平均/轮`,
-        `${C.dim}（基于 Sonnet 定价，实际费用以账单为准）${C.reset}`,
-      ].join('\n'),
+    const lines = [
+      `${C.dim}─── 会话费用统计 ───${C.reset}`,
+      `  模型:    ${model} (${tier})`,
+      `  API调用: ${this.apiCallCount} 次（${this.turnCount} 轮对话）`,
+      `  Input:   ${this.totalInputTokens.toLocaleString()} tokens  ($${inputCost.toFixed(4)})`,
+      `  Output:  ${this.totalOutputTokens.toLocaleString()} tokens  ($${outputCost.toFixed(4)})`,
+    ];
+    if (this.totalCacheReadTokens > 0) {
+      lines.push(`  Cache:   ${this.totalCacheReadTokens.toLocaleString()} tokens read ($${cacheReadCost.toFixed(4)}, 节省 $${cacheSavings.toFixed(4)})`);
+    }
+    lines.push(
+      `  预估总计: $${totalCost.toFixed(4)}`,
+      `  耗时:    ${totalSec}s 总计，${avgMs}ms 平均/轮`,
+      `${C.dim}（基于 ${tier} 定价，实际费用以账单为准）${C.reset}`,
     );
+    console.log(lines.join('\n'));
+  }
+
+  /** 根据模型名获取定价 */
+  private getModelPricing(model: string): { inputPrice: number; outputPrice: number; cacheReadPrice: number; tier: string } {
+    const lower = model.toLowerCase();
+    if (lower.includes('opus'))  return { inputPrice: 15, outputPrice: 75, cacheReadPrice: 1.5, tier: 'Opus' };
+    if (lower.includes('haiku')) return { inputPrice: 0.80, outputPrice: 4, cacheReadPrice: 0.08, tier: 'Haiku' };
+    return { inputPrice: 3, outputPrice: 15, cacheReadPrice: 0.3, tier: 'Sonnet' };
   }
 
   /** /status 命令：显示当前会话状态 */

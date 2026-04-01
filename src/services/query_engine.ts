@@ -23,6 +23,8 @@ export class UsageInfo {
   constructor(
     public readonly inputTokens: number,
     public readonly outputTokens: number,
+    public readonly cacheReadTokens: number = 0,
+    public readonly cacheCreationTokens: number = 0,
   ) {}
 }
 
@@ -177,7 +179,12 @@ export class QueryEngine {
         toolCalls.push(chunk);
       } else if (chunk.type === 'usage' && chunk.usage) {
         lastInputTokens = chunk.usage.inputTokens;
-        yield new UsageInfo(chunk.usage.inputTokens, chunk.usage.outputTokens);
+        yield new UsageInfo(
+          chunk.usage.inputTokens,
+          chunk.usage.outputTokens,
+          chunk.usage.cacheReadTokens ?? 0,
+          chunk.usage.cacheCreationTokens ?? 0,
+        );
       }
     }
 
