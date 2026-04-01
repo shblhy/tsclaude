@@ -33,6 +33,7 @@ export class REPL {
 
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
+  private apiCallCount = 0;
 
   constructor(config: Config, apiKey: string) {
     this.engine = new QueryEngine(config, apiKey);
@@ -99,6 +100,7 @@ export class REPL {
           } else if (chunk instanceof UsageInfo) {
             this.totalInputTokens  += chunk.inputTokens;
             this.totalOutputTokens += chunk.outputTokens;
+            this.apiCallCount++;
           } else if (chunk instanceof ToolCallInfo) {
             spinner.stop();
             process.stdout.write(C.reset);
@@ -153,6 +155,7 @@ export class REPL {
             `  /history  查看对话历史摘要`,
             `  /model    查看或切换模型（如 /model claude-sonnet-4-6）`,
             `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
+            `  /cost     显示 token 用量和预估费用`,
             `  /quit     退出`,
           ].join('\n'),
         );
@@ -185,6 +188,9 @@ export class REPL {
         this.handleSessions(arg);
         break;
       }
+      case '/cost':
+        this.showCost();
+        break;
       case '/quit':
         rl.close();
         process.exit(0);
@@ -237,6 +243,31 @@ export class REPL {
       }
       console.log(`  ${C.dim}${role}:${C.reset} ${preview}`);
     }
+  }
+
+  /** /cost 命令：显示 token 用量和预估费用 */
+  private showCost(): void {
+    if (this.apiCallCount === 0) {
+      console.log(`${C.dim}本次会话暂无 API 调用${C.reset}`);
+      return;
+    }
+    // 以 Claude Sonnet 定价估算：$3/M input, $15/M output
+    const inputCost  = (this.totalInputTokens / 1_000_000) * 3;
+    const outputCost = (this.totalOutputTokens / 1_000_000) * 15;
+    const totalCost  = inputCost + outputCost;
+
+    const model = this.engine.getModel();
+    console.log(
+      [
+        `${C.dim}─── 会话费用统计 ───${C.reset}`,
+        `  模型:    ${model}`,
+        `  API调用: ${this.apiCallCount} 次`,
+        `  Input:   ${this.totalInputTokens.toLocaleString()} tokens  ($${inputCost.toFixed(4)})`,
+        `  Output:  ${this.totalOutputTokens.toLocaleString()} tokens  ($${outputCost.toFixed(4)})`,
+        `  预估总计: $${totalCost.toFixed(4)}`,
+        `${C.dim}（基于 Sonnet 定价，实际费用以账单为准）${C.reset}`,
+      ].join('\n'),
+    );
   }
 
   /** /sessions 命令：列出或加载历史会话 */
