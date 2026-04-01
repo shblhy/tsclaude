@@ -64,6 +64,9 @@ export class QueryEngine {
   async *submit(prompt: string): AsyncGenerator<QueryChunk> {
     this.messages.push({ role: 'user', content: prompt });
 
+    // 自动 compact：当消息 token 估算超过阈值时自动压缩
+    this.maybeAutoCompact();
+
     for (let turn = 0; turn < this.config.maxTurns; turn++) {
       const { text, rawContent, toolCalls } = yield* this.callApi();
 
@@ -305,5 +308,27 @@ export class QueryEngine {
       };
       check();
     });
+  }
+
+  /** 估算消息的 token 数（粗略：4 字符 ≈ 1 token） */
+  estimateTokens(): number {
+    let chars = 0;
+    for (const msg of this.messages) {
+      if (typeof msg.content === 'string') {
+        chars += msg.content.length;
+      } else if (Array.isArray(msg.content)) {
+        chars += JSON.stringify(msg.content).length;
+      }
+    }
+    return Math.ceil(chars / 4);
+  }
+
+  /** 当估算 token 超过阈值时自动 compact */
+  private maybeAutoCompact(): void {
+    const TOKEN_THRESHOLD = 150_000; // Claude 上下文 200k，留 50k 余量
+    const estimated = this.estimateTokens();
+    if (estimated > TOKEN_THRESHOLD && this.messages.length > 4) {
+      this.compact();
+    }
   }
 }
