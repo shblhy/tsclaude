@@ -53,6 +53,10 @@ export function loadConfig(): Config {
     config.permissionMode = process.env.TSCLAUDE_PERMISSION_MODE as Config['permissionMode'];
   }
 
+  // 层4：用户运行时配置（~/.tsclaude/config.json，由 /config set 写入）
+  const runtimeConfig = loadJson(path.join(os.homedir(), '.tsclaude', 'config.json'));
+  applySettings(config, runtimeConfig);
+
   return config;
 }
 
