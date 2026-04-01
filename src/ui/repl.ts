@@ -187,7 +187,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -380,6 +380,7 @@ export class REPL {
             `    /cd          切换工作目录（/cd <path>，/cd - 返回上次）`,
             `    /copy        复制上次回复到剪贴板（/copy code 仅代码块）`,
             `    /stats       代码统计（文件数、行数、语言分布）`,
+            `    /outline     文件结构大纲（/outline <file>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -551,6 +552,11 @@ export class REPL {
       case '/stats':
         this.handleStats();
         break;
+      case '/outline': {
+        const arg = cmd.slice('/outline'.length).trim();
+        this.handleOutline(arg);
+        break;
+      }
       case '/quit':
         this.shutdown();
         rl.close();
@@ -1774,6 +1780,88 @@ export class REPL {
 
     console.log(`  ${'─'.repeat(20)} ${'─'.repeat(6)} ${'─'.repeat(8)} ${'─'.repeat(6)}`);
     console.log(`  ${'总计'.padEnd(20)} ${String(totalFiles).padStart(6)} ${String(totalLines).padStart(8)}`);
+  }
+
+  /** /outline 命令：文件结构大纲 */
+  private handleOutline(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /outline <file>${C.reset}`);
+      return;
+    }
+
+    const filePath = path.isAbsolute(arg) ? arg : path.resolve(this.config.cwd, arg);
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${arg}${C.reset}`);
+      return;
+    }
+
+    const ext = path.extname(filePath);
+    let content: string;
+    try {
+      content = fs.readFileSync(filePath, 'utf-8');
+    } catch (e: any) {
+      console.log(`${C.error}读取失败: ${e.message}${C.reset}`);
+      return;
+    }
+
+    const lines = content.split('\n');
+    const items: Array<{ line: number; kind: string; name: string; indent: number }> = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      const indent = l.length - l.trimStart().length;
+      const trimmed = l.trimStart();
+
+      if (['.ts', '.tsx', '.js', '.jsx'].includes(ext)) {
+        let m = trimmed.match(/^(?:export\s+)?(?:abstract\s+)?class\s+(\w+)/);
+        if (m) { items.push({ line: i + 1, kind: 'class', name: m[1], indent }); continue; }
+        m = trimmed.match(/^(?:export\s+)?interface\s+(\w+)/);
+        if (m) { items.push({ line: i + 1, kind: 'interface', name: m[1], indent }); continue; }
+        m = trimmed.match(/^(?:export\s+)?type\s+(\w+)\s*=/);
+        if (m) { items.push({ line: i + 1, kind: 'type', name: m[1], indent }); continue; }
+        m = trimmed.match(/^(?:export\s+)?(?:async\s+)?function\s+(\w+)/);
+        if (m) { items.push({ line: i + 1, kind: 'function', name: m[1], indent }); continue; }
+        m = trimmed.match(/^(?:private\s+|protected\s+|public\s+|static\s+|async\s+)*(\w+)\s*\(/);
+        if (m && indent > 0 && !['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'throw'].includes(m[1])) {
+          items.push({ line: i + 1, kind: 'method', name: m[1], indent }); continue;
+        }
+        m = trimmed.match(/^(?:export\s+)?const\s+(\w+)\s*=/);
+        if (m && indent === 0) { items.push({ line: i + 1, kind: 'const', name: m[1], indent }); continue; }
+      }
+
+      if (ext === '.py') {
+        let m = trimmed.match(/^class\s+(\w+)/);
+        if (m) { items.push({ line: i + 1, kind: 'class', name: m[1], indent }); continue; }
+        m = trimmed.match(/^(?:async\s+)?def\s+(\w+)/);
+        if (m) { items.push({ line: i + 1, kind: 'function', name: m[1], indent }); continue; }
+      }
+
+      if (ext === '.go') {
+        let m = trimmed.match(/^type\s+(\w+)\s+struct/);
+        if (m) { items.push({ line: i + 1, kind: 'struct', name: m[1], indent }); continue; }
+        m = trimmed.match(/^func\s+(?:\(\w+\s+\*?\w+\)\s+)?(\w+)\s*\(/);
+        if (m) { items.push({ line: i + 1, kind: 'function', name: m[1], indent }); continue; }
+      }
+    }
+
+    if (items.length === 0) {
+      console.log(`${C.dim}未找到可识别的定义${C.reset}`);
+      return;
+    }
+
+    const kindColors: Record<string, string> = {
+      class: C.error, interface: C.warn, type: C.warn,
+      function: C.toolRo, method: C.assist, const: C.dim,
+      struct: C.error,
+    };
+
+    const fp = arg.split('/').slice(-2).join('/');
+    console.log(`${C.dim}${fp} (${items.length} 项)${C.reset}`);
+    for (const item of items) {
+      const color = kindColors[item.kind] ?? C.dim;
+      const indentStr = '  '.repeat(Math.floor(item.indent / 2));
+      console.log(`  ${C.dim}${String(item.line).padStart(4)}${C.reset} ${indentStr}${color}${item.kind}${C.reset} ${item.name}`);
+    }
   }
 
   /** /token 命令：token 用量分析 */
