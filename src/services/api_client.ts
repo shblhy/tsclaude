@@ -14,7 +14,7 @@ export interface StreamChunk {
   name?: string;
   input?: Record<string, unknown>;
   content?: Anthropic.ContentBlock[];
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number };
 }
 
 export interface StreamParams {
@@ -52,10 +52,19 @@ export class APIClient {
   }
 
   private async *doStream(params: StreamParams): AsyncGenerator<StreamChunk> {
+    // 系统提示使用 prompt caching（cache_control: ephemeral）
+    const systemBlocks = [
+      {
+        type: 'text' as const,
+        text: params.system,
+        cache_control: { type: 'ephemeral' as const },
+      },
+    ];
+
     const stream = this.client.messages.stream({
       model:      params.model,
       max_tokens: 8096,
-      system:     params.system,
+      system:     systemBlocks,
       messages:   params.messages,
       tools:      params.tools.length ? (params.tools as Anthropic.Tool[]) : undefined,
     });
@@ -80,6 +89,8 @@ export class APIClient {
         usage: {
           inputTokens:  final.usage.input_tokens,
           outputTokens: final.usage.output_tokens,
+          cacheReadTokens: (final.usage as any).cache_read_input_tokens ?? 0,
+          cacheCreationTokens: (final.usage as any).cache_creation_input_tokens ?? 0,
         },
       };
     }
