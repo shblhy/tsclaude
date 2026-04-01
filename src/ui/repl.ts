@@ -26,9 +26,15 @@ const C = {
   assist: '\x1b[0;32m',             // 绿色：助手回复
   warn:   '\x1b[1;33m',             // 黄色：权限警告
   error:  '\x1b[0;31m',             // 红色：错误信息
-  dim:    '\x1b[2m',                // 暗色：辅助信息
+  dim:    '\x1b[2m',                // 暗色：辅助信息（只读工具结果）
+  success:'\x1b[0;32m',             // 绿色：写操作成功
+  toolRo: '\x1b[0;36m',             // 青色：只读工具名
+  toolRw: '\x1b[0;33m',             // 黄色：写操作工具名
   reset:  '\x1b[0m',
 } as const;
+
+/** 只读工具集合 */
+const READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'ListFiles', 'WebFetch']);
 
 export class REPL {
   private engine: QueryEngine;
@@ -118,13 +124,15 @@ export class REPL {
             process.stdout.write(C.reset);
             if (chunk.phase === 'start') {
               const argSummary = this.summarizeArgs(chunk.toolName, chunk.args);
-              process.stdout.write(`\n${C.dim}── ${chunk.toolName}(${argSummary})${C.reset}\n`);
+              const nameColor = READ_ONLY_TOOLS.has(chunk.toolName) ? C.toolRo : C.toolRw;
+              process.stdout.write(`\n${nameColor}── ${chunk.toolName}${C.dim}(${argSummary})${C.reset}\n`);
             } else if (chunk.phase === 'end') {
               const preview = (chunk.result || '').split('\n').slice(0, 3).join('\n');
               if (chunk.isError) {
                 process.stdout.write(`${C.error}${preview}${C.reset}\n`);
               } else if (preview) {
-                process.stdout.write(`${C.dim}${preview}${C.reset}\n`);
+                const resultColor = READ_ONLY_TOOLS.has(chunk.toolName) ? C.dim : C.success;
+                process.stdout.write(`${resultColor}${preview}${C.reset}\n`);
               }
             }
             process.stdout.write(C.assist);
