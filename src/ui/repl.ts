@@ -326,7 +326,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -538,6 +538,7 @@ export class REPL {
             `    /tree        目录树结构（/tree [path] [depth]）`,
             `    /chart       ASCII 数据图表（/chart bar|spark ...）`,
             `    /replace    文件内文本替换（/replace [--apply] file pattern replacement）`,
+            `    /bench      命令基准测试（/bench [N] <command>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -787,6 +788,11 @@ export class REPL {
       case '/replace': {
         const arg = cmd.slice('/replace'.length).trim();
         this.handleReplace(arg);
+        break;
+      }
+      case '/bench': {
+        const arg = cmd.slice('/bench'.length).trim();
+        this.handleBench(arg);
         break;
       }
       case '/quit':
@@ -3089,6 +3095,75 @@ export class REPL {
     } else {
       console.log(`\n${C.dim}预览模式，加 --apply 实际写入${C.reset}\n`);
     }
+  }
+
+  /** /bench 命令：命令基准测试 */
+  private handleBench(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法: /bench [N] <command>${C.reset}`);
+      console.log(`${C.dim}  执行命令 N 次（默认 3），显示性能统计${C.reset}`);
+      return;
+    }
+
+    // 解析参数
+    let iterations = 3;
+    let command = arg.trim();
+    const match = command.match(/^(\d+)\s+(.+)/);
+    if (match) {
+      iterations = parseInt(match[1], 10);
+      command = match[2];
+    }
+
+    if (iterations < 1 || iterations > 100) {
+      console.log(`${C.error}迭代次数须在 1-100 之间${C.reset}`);
+      return;
+    }
+
+    console.log(`\n${C.dim}基准测试: ${command}${C.reset}`);
+    console.log(`${C.dim}迭代次数: ${iterations}${C.reset}\n`);
+
+    const times: number[] = [];
+    for (let i = 0; i < iterations; i++) {
+      const start = performance.now();
+      try {
+        child_process.execSync(command, {
+          cwd: this.config.cwd,
+          stdio: 'pipe',
+          encoding: 'utf-8',
+          timeout: 30000,
+        });
+      } catch {
+        // 命令失败也记录时间
+      }
+      const elapsed = performance.now() - start;
+      times.push(elapsed);
+
+      const fmtTime = elapsed < 1000 ? `${elapsed.toFixed(1)}ms` : `${(elapsed / 1000).toFixed(2)}s`;
+      console.log(`  ${C.dim}#${i + 1}${C.reset} ${fmtTime}`);
+    }
+
+    // 计算统计
+    const sorted = [...times].sort((a, b) => a - b);
+    const sum = times.reduce((a, b) => a + b, 0);
+    const avg = sum / times.length;
+    const min = sorted[0];
+    const max = sorted[sorted.length - 1];
+    const variance = times.reduce((s, t) => s + (t - avg) ** 2, 0) / times.length;
+    const stddev = Math.sqrt(variance);
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 === 0
+      ? (sorted[mid - 1] + sorted[mid]) / 2
+      : sorted[mid];
+
+    const fmt = (ms: number) => ms < 1000 ? `${ms.toFixed(1)}ms` : `${(ms / 1000).toFixed(2)}s`;
+
+    console.log(`\n${C.dim}─── 统计 ───${C.reset}`);
+    console.log(`  平均   ${fmt(avg)}`);
+    console.log(`  中位数 ${fmt(median)}`);
+    console.log(`  最快   ${fmt(min)}`);
+    console.log(`  最慢   ${fmt(max)}`);
+    console.log(`  标准差 ${fmt(stddev)}`);
+    console.log('');
   }
 
   /** /token 命令：token 用量分析 */
