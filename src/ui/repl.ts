@@ -227,6 +227,7 @@ export class REPL {
             `  /status   显示当前会话状态`,
             `  /tools    列出所有可用工具`,
             `  /run      执行脚本文件（/run <file.txt>，每行一条消息）`,
+            `  /search   搜索对话历史（/search <keyword>）`,
             `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
@@ -285,6 +286,11 @@ export class REPL {
         await this.runScript(arg);
         break;
       }
+      case '/search': {
+        const arg = cmd.slice('/search'.length).trim();
+        this.searchHistory(arg);
+        break;
+      }
       case '/quit':
         this.shutdown();
         rl.close();
@@ -337,6 +343,41 @@ export class REPL {
         preview = `[${msg.content.length} blocks]`;
       }
       console.log(`  ${C.dim}${role}:${C.reset} ${preview}`);
+    }
+  }
+
+  /** /search 命令：在对话历史中搜索关键词 */
+  private searchHistory(keyword: string): void {
+    if (!keyword) {
+      console.log(`${C.error}用法: /search <keyword>${C.reset}`);
+      return;
+    }
+    const msgs = this.engine.getMessages();
+    if (msgs.length === 0) {
+      console.log(`${C.dim}对话为空${C.reset}`);
+      return;
+    }
+    const lowerKw = keyword.toLowerCase();
+    let found = 0;
+    for (let i = 0; i < msgs.length; i++) {
+      const msg = msgs[i];
+      let text = '';
+      if (typeof msg.content === 'string') {
+        text = msg.content;
+      } else if (Array.isArray(msg.content)) {
+        text = JSON.stringify(msg.content);
+      }
+      if (text.toLowerCase().includes(lowerKw)) {
+        found++;
+        const role = msg.role === 'user' ? 'U' : 'A';
+        const preview = text.slice(0, 100).replace(/\n/g, ' ');
+        console.log(`  ${C.dim}#${i + 1} ${role}:${C.reset} ${preview}`);
+      }
+    }
+    if (found === 0) {
+      console.log(`${C.dim}未找到包含 "${keyword}" 的消息${C.reset}`);
+    } else {
+      console.log(`${C.dim}共 ${found} 条匹配${C.reset}`);
     }
   }
 
