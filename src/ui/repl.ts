@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -552,6 +552,7 @@ export class REPL {
             `    /base64     Base64 编解码（/base64 encode|decode <text>）`,
             `    /hash       文件哈希计算（/hash [algo] <file>）`,
             `    /count      代码行数统计（/count [dir]）`,
+            `    /deps       项目依赖分析（/deps [dir]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -864,6 +865,11 @@ export class REPL {
       case '/count': {
         const arg = cmd.slice('/count'.length).trim();
         this.handleCount(arg);
+        break;
+      }
+      case '/deps': {
+        const arg = cmd.slice('/deps'.length).trim();
+        this.handleDeps(arg);
         break;
       }
       case '/quit':
@@ -4171,6 +4177,93 @@ export class REPL {
     console.log(`  ${'─'.repeat(maxLangLen)}  ${'─'.repeat(6)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}  ${'─'.repeat(8)}`);
     console.log(`  ${'合计'.padEnd(maxLangLen)}  ${String(totalFiles).padStart(6)}  ${String(totalCode).padStart(8)}  ${String(totalComment).padStart(8)}  ${String(totalBlank).padStart(8)}  ${String(grandTotal).padStart(8)}`);
     console.log('');
+  }
+
+  /** /deps 命令：项目依赖分析 */
+  private handleDeps(arg: string): void {
+    const targetDir = arg
+      ? (path.isAbsolute(arg) ? arg : path.resolve(this.config.cwd, arg))
+      : this.config.cwd;
+
+    if (!fs.existsSync(targetDir)) {
+      console.log(`${C.error}目录不存在: ${targetDir}${C.reset}`);
+      return;
+    }
+
+    const pkgPath = path.join(targetDir, 'package.json');
+    const reqPath = path.join(targetDir, 'requirements.txt');
+    const hasPkg = fs.existsSync(pkgPath);
+    const hasReq = fs.existsSync(reqPath);
+
+    if (!hasPkg && !hasReq) {
+      console.log(`${C.dim}未找到 package.json 或 requirements.txt${C.reset}`);
+      return;
+    }
+
+    // Node.js 依赖分析
+    if (hasPkg) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        console.log(`\n${C.dim}📦 Node.js 项目: ${pkg.name || '(unnamed)'} v${pkg.version || '0.0.0'}${C.reset}\n`);
+
+        const sections: Array<[string, Record<string, string> | undefined, string]> = [
+          ['dependencies', pkg.dependencies, 'prod'],
+          ['devDependencies', pkg.devDependencies, 'dev'],
+          ['peerDependencies', pkg.peerDependencies, 'peer'],
+          ['optionalDependencies', pkg.optionalDependencies, 'optional'],
+        ];
+
+        let totalDeps = 0;
+        for (const [label, deps] of sections) {
+          if (!deps || Object.keys(deps).length === 0) continue;
+          const entries = Object.entries(deps);
+          totalDeps += entries.length;
+          console.log(`  ${C.dim}${label} (${entries.length}):${C.reset}`);
+          const maxNameLen = Math.max(...entries.map(([n]) => n.length));
+          for (const [name, version] of entries) {
+            console.log(`    ${name.padEnd(maxNameLen)}  ${version}`);
+          }
+          console.log('');
+        }
+
+        // 锁文件检测
+        const lockFiles = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb'];
+        const foundLock = lockFiles.find(f => fs.existsSync(path.join(targetDir, f)));
+        console.log(`  ${C.dim}锁文件: ${foundLock || '无'}${C.reset}`);
+        console.log(`  ${C.dim}依赖总数: ${totalDeps}${C.reset}\n`);
+      } catch (e: any) {
+        console.log(`${C.error}解析 package.json 失败: ${e.message}${C.reset}`);
+      }
+    }
+
+    // Python 依赖分析
+    if (hasReq) {
+      try {
+        const content = fs.readFileSync(reqPath, 'utf-8');
+        const deps: Array<{ name: string; version: string }> = [];
+        for (const line of content.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('-')) continue;
+          const match = trimmed.match(/^([a-zA-Z0-9_.-]+)\s*([><=~!]+\s*[\d.a-zA-Z*]+)?/);
+          if (match) {
+            deps.push({ name: match[1], version: match[2]?.trim() || '*' });
+          }
+        }
+
+        console.log(`\n${C.dim}🐍 Python 项目 (requirements.txt):${C.reset}\n`);
+        if (deps.length === 0) {
+          console.log(`  ${C.dim}无依赖${C.reset}`);
+        } else {
+          const maxNameLen = Math.max(...deps.map(d => d.name.length));
+          for (const dep of deps) {
+            console.log(`    ${dep.name.padEnd(maxNameLen)}  ${dep.version}`);
+          }
+          console.log(`\n  ${C.dim}依赖总数: ${deps.length}${C.reset}\n`);
+        }
+      } catch (e: any) {
+        console.log(`${C.error}解析 requirements.txt 失败: ${e.message}${C.reset}`);
+      }
+    }
   }
 
   /** /token 命令：token 用量分析 */
