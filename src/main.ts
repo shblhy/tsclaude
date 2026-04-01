@@ -60,6 +60,7 @@ async function main() {
   // ── 完整启动：交互式 REPL（第2层）───────────────────────────
   const { REPL } = await import('./ui/repl.js');
   const repl = new REPL(config, apiKey);
+  await repl.connectMcpServers();
   if (opts.continue) {
     repl.autoResume();
   }

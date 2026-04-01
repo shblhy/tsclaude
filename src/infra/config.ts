@@ -9,6 +9,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 
+export interface McpServerConfig {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
 export interface Config {
   model: string;
   baseUrl?: string;
@@ -16,6 +22,7 @@ export interface Config {
   maxTurns: number;
   permissionMode: 'default' | 'plan' | 'bypassPermissions';
   noTools: boolean;
+  mcpServers: Record<string, McpServerConfig>;
 }
 
 export function loadConfig(): Config {
@@ -25,6 +32,7 @@ export function loadConfig(): Config {
     maxTurns: 10,
     permissionMode: 'default',
     noTools: false,
+    mcpServers: {},
   };
 
   // 层1：项目配置文件（.tsclaude/settings.json）
@@ -55,7 +63,9 @@ function loadJson(filePath: string): Record<string, unknown> {
 
 function applySettings(config: Config, settings: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(settings)) {
-    if (key in config) {
+    if (key === 'mcpServers' && typeof value === 'object' && value !== null) {
+      Object.assign(config.mcpServers, value);
+    } else if (key in config) {
       (config as unknown as Record<string, unknown>)[key] = value;
     }
   }

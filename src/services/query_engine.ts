@@ -231,6 +231,11 @@ export class QueryEngine {
     this.messages = [];
   }
 
+  /** 获取工具注册表（供 MCP 工具注入） */
+  getToolRegistry(): ToolRegistry {
+    return this.toolRegistry;
+  }
+
   /** 获取当前对话历史（供持久化使用） */
   getMessages(): MessageParam[] {
     return this.messages;

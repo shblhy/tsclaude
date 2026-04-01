@@ -19,6 +19,7 @@ import { PermissionRequest } from '../tools/base.js';
 import { SessionStore } from '../services/session_store.js';
 import type { Config } from '../infra/config.js';
 import { InputHistory } from './input_history.js';
+import { McpClient, McpToolAdapter } from '../services/mcp.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 const C = {
@@ -40,16 +41,39 @@ export class REPL {
   private engine: QueryEngine;
   private sessionStore: SessionStore;
   private inputHistory: InputHistory;
+  private mcpClients: McpClient[] = [];
+  private config: Config;
 
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
   private apiCallCount = 0;
 
   constructor(config: Config, apiKey: string) {
+    this.config = config;
     this.engine = new QueryEngine(config, apiKey);
     this.sessionStore = new SessionStore(config.cwd);
     const histDir = path.join(process.env['HOME'] || '/tmp', '.tsclaude');
     this.inputHistory = new InputHistory(path.join(histDir, 'history.txt'));
+  }
+
+  /** 连接配置的 MCP servers，注册工具到 ToolRegistry */
+  async connectMcpServers(): Promise<void> {
+    const servers = this.config.mcpServers;
+    if (!servers || Object.keys(servers).length === 0) return;
+
+    const registry = this.engine.getToolRegistry();
+    for (const [name, cfg] of Object.entries(servers)) {
+      try {
+        const client = new McpClient(name);
+        await client.connect(cfg.command, cfg.args ?? [], cfg.env);
+        this.mcpClients.push(client);
+        const adapters = client.getTools().map(t => new McpToolAdapter(client, name, t));
+        registry.registerAll(adapters as any);
+        console.log(`${C.dim}✓ MCP ${name}: ${adapters.length} 个工具${C.reset}`);
+      } catch (e: any) {
+        console.log(`${C.error}✗ MCP ${name} 连接失败: ${e.message}${C.reset}`);
+      }
+    }
   }
 
   /** --continue 模式：启动前自动恢复最近会话 */
