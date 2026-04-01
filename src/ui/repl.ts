@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -545,6 +545,7 @@ export class REPL {
             `    /wc         文件统计（行/词/字符）（/wc <file|dir>）`,
             `    /head       查看文件头部（/head [N] <file>）`,
             `    /tail       查看文件尾部（/tail [N] <file>）`,
+            `    /json       JSON 美化和查询（/json <file> [path]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -824,6 +825,11 @@ export class REPL {
       case '/tail': {
         const arg = cmd.slice('/tail'.length).trim();
         this.handleHeadTail(arg, 'tail');
+        break;
+      }
+      case '/json': {
+        const arg = cmd.slice('/json'.length).trim();
+        this.handleJson(arg);
         break;
       }
       case '/quit':
@@ -3534,6 +3540,82 @@ export class REPL {
       console.log(`  ${C.dim}${num}${C.reset} │ ${selectedLines[i]}`);
     }
     console.log('');
+  }
+
+  /** /json 命令：JSON 美化和查询 */
+  private handleJson(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法: /json <file> [path]${C.reset}`);
+      console.log(`${C.dim}  /json data.json            美化显示${C.reset}`);
+      console.log(`${C.dim}  /json data.json .users[0]   查询路径${C.reset}`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const filePath = path.isAbsolute(parts[0]) ? parts[0] : path.resolve(this.config.cwd, parts[0]);
+    const queryPath = parts[1] || '';
+
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${filePath}${C.reset}`);
+      return;
+    }
+
+    let content: string;
+    try {
+      content = fs.readFileSync(filePath, 'utf-8');
+    } catch {
+      console.log(`${C.error}无法读取文件${C.reset}`);
+      return;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch (e) {
+      console.log(`${C.error}无效 JSON: ${e}${C.reset}`);
+      return;
+    }
+
+    if (queryPath) {
+      // 查询模式
+      const queryParts = queryPath
+        .replace(/\[(\d+)\]/g, '.$1')
+        .split('.')
+        .filter(Boolean);
+
+      let current: unknown = parsed;
+      for (const part of queryParts) {
+        if (current === null || current === undefined || typeof current !== 'object') {
+          console.log(`${C.error}路径不存在: ${queryPath}${C.reset}`);
+          return;
+        }
+        current = (current as Record<string, unknown>)[part];
+      }
+
+      if (current === undefined) {
+        console.log(`${C.error}路径不存在: ${queryPath}${C.reset}`);
+        return;
+      }
+
+      const output = typeof current === 'object' && current !== null
+        ? JSON.stringify(current, null, 2)
+        : String(current);
+      console.log(`\n${output}\n`);
+    } else {
+      // 美化模式 + 概览
+      const pretty = JSON.stringify(parsed, null, 2);
+      const lines = pretty.split('\n');
+      const maxLines = 60;
+
+      console.log(`\n${C.dim}${path.basename(filePath)}:${C.reset}\n`);
+      for (let i = 0; i < Math.min(lines.length, maxLines); i++) {
+        console.log(`  ${lines[i]}`);
+      }
+      if (lines.length > maxLines) {
+        console.log(`\n${C.dim}  ... 省略 ${lines.length - maxLines} 行（共 ${lines.length} 行）${C.reset}`);
+      }
+      console.log('');
+    }
   }
 
   /** /token 命令：token 用量分析 */
