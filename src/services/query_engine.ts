@@ -167,6 +167,16 @@ export class QueryEngine {
     this.messages = [];
   }
 
+  /** 获取当前对话历史（供持久化使用） */
+  getMessages(): MessageParam[] {
+    return this.messages;
+  }
+
+  /** 恢复对话历史 */
+  restoreMessages(messages: MessageParam[]): void {
+    this.messages = [...messages];
+  }
+
   /** 压缩对话：清空历史，插入一条摘要作为上下文 */
   compact(): { beforeCount: number; afterCount: number } {
     const beforeCount = this.messages.length;

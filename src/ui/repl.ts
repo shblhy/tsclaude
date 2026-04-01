@@ -14,6 +14,7 @@ import * as readline from 'node:readline';
 import { QueryEngine } from '../services/query_engine.js';
 import { UsageInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
+import { SessionStore } from '../services/session_store.js';
 import type { Config } from '../infra/config.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
@@ -28,12 +29,14 @@ const C = {
 
 export class REPL {
   private engine: QueryEngine;
+  private sessionStore: SessionStore;
 
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
 
   constructor(config: Config, apiKey: string) {
     this.engine = new QueryEngine(config, apiKey);
+    this.sessionStore = new SessionStore(config.cwd);
   }
 
   async run(): Promise<void> {
@@ -97,6 +100,8 @@ export class REPL {
           );
         }
         process.stdout.write('\n');
+        // 自动保存会话
+        this.sessionStore.save(this.engine.getMessages());
       }
     }
 
@@ -114,6 +119,7 @@ export class REPL {
             `  /help     显示此帮助`,
             `  /clear    清空对话历史`,
             `  /compact  压缩对话历史（保留摘要）`,
+            `  /resume   恢复上次会话`,
             `  /quit     退出`,
           ].join('\n'),
         );
@@ -124,6 +130,9 @@ export class REPL {
         break;
       case '/compact':
         this.compact();
+        break;
+      case '/resume':
+        this.resume();
         break;
       case '/quit':
         rl.close();
@@ -144,6 +153,24 @@ export class REPL {
     } else {
       console.log(`✓ 已压缩：${beforeCount} 条消息 → ${afterCount} 条`);
     }
+  }
+
+  /**
+   * /resume 命令：恢复上次会话
+   */
+  private resume(): void {
+    const info = this.sessionStore.info();
+    if (!info) {
+      console.log(`${C.dim}没有可恢复的会话${C.reset}`);
+      return;
+    }
+    const messages = this.sessionStore.load();
+    if (!messages) {
+      console.log(`${C.dim}会话数据加载失败${C.reset}`);
+      return;
+    }
+    this.engine.restoreMessages(messages);
+    console.log(`✓ 已恢复会话（${info.messageCount} 条消息，${info.timestamp}）`);
   }
 
   /**
