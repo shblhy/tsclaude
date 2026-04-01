@@ -278,6 +278,7 @@ export class REPL {
             `  /retry    重新发送最后一条消息`,
             `  /doctor   诊断环境配置`,
             `  /log      显示 git 提交历史（/log [n] [file]）`,
+            `  /commit   快捷 git commit（/commit <message>）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -369,6 +370,11 @@ export class REPL {
       case '/log': {
         const arg = cmd.slice('/log'.length).trim();
         this.handleLog(arg);
+        break;
+      }
+      case '/commit': {
+        const arg = cmd.slice('/commit'.length).trim();
+        this.handleCommit(arg);
         break;
       }
       case '/quit':
@@ -980,6 +986,54 @@ export class REPL {
         console.log(`${C.dim}无提交历史${C.reset}`);
       } else {
         console.log(`${C.error}git log 失败: ${e.message}${C.reset}`);
+      }
+    }
+  }
+
+  /** /commit 命令：快捷 git commit */
+  private handleCommit(message: string): void {
+    try {
+      child_process.execSync('git rev-parse --git-dir', { cwd: this.config.cwd, stdio: 'ignore' });
+    } catch {
+      console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      return;
+    }
+
+    if (!message) {
+      // 显示暂存区状态
+      try {
+        const staged = child_process.execSync('git diff --staged --stat', {
+          cwd: this.config.cwd, encoding: 'utf-8',
+        }).trim();
+        if (!staged) {
+          console.log(`${C.dim}暂存区为空，请先 git add 文件${C.reset}`);
+        } else {
+          console.log(`${C.dim}暂存区文件：${C.reset}\n${staged}`);
+          console.log(`\n${C.dim}用法: /commit <message>${C.reset}`);
+        }
+      } catch (e: any) {
+        console.log(`${C.error}git 错误: ${e.message}${C.reset}`);
+      }
+      return;
+    }
+
+    // 去掉引号包裹
+    if ((message.startsWith('"') && message.endsWith('"')) ||
+        (message.startsWith("'") && message.endsWith("'"))) {
+      message = message.slice(1, -1);
+    }
+
+    try {
+      const result = child_process.execSync(`git commit -m "${message.replace(/"/g, '\\"')}"`, {
+        cwd: this.config.cwd, encoding: 'utf-8',
+      }).trim();
+      console.log(`${C.success}${result}${C.reset}`);
+    } catch (e: any) {
+      const stderr = e.stderr?.toString() || e.message;
+      if (stderr.includes('nothing to commit') || stderr.includes('no changes')) {
+        console.log(`${C.dim}暂存区为空，无可提交内容${C.reset}`);
+      } else {
+        console.log(`${C.error}提交失败: ${stderr}${C.reset}`);
       }
     }
   }
