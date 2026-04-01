@@ -84,8 +84,8 @@ function testNoToolsMode() {
   const registry = new ToolRegistry(config);
   const tools = registry.list();
   assert.ok(tools.every(t => t.readOnly));
-  assert.strictEqual(tools.length, 5); // Read, Glob, Grep, WebFetch, ListFiles
-  console.log('  ✓ noTools 模式下只有 5 个只读工具');
+  assert.strictEqual(tools.length, 6); // Read, Glob, Grep, WebFetch, ListFiles, GetEnv
+  console.log('  ✓ noTools 模式下只有 6 个只读工具');
 }
 
 // --- 运行所有测试 ---
