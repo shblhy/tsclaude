@@ -39,13 +39,12 @@ export class REPL {
     this.sessionStore = new SessionStore(config.cwd);
   }
 
-  /** --continue 模式：启动前自动恢复上次会话 */
+  /** --continue 模式：启动前自动恢复最近会话 */
   autoResume(): void {
-    const messages = this.sessionStore.load();
-    if (messages) {
-      this.engine.restoreMessages(messages);
-      const info = this.sessionStore.info();
-      console.log(`✓ 已恢复上次会话（${info?.messageCount ?? 0} 条消息）\n`);
+    const latest = this.sessionStore.loadLatest();
+    if (latest) {
+      this.engine.restoreMessages(latest.messages);
+      console.log(`✓ 已恢复会话 ${latest.meta.id}（${latest.meta.messageCount} 条消息）\n`);
     } else {
       console.log('无可恢复的会话，开始新对话\n');
     }
@@ -202,21 +201,16 @@ export class REPL {
   }
 
   /**
-   * /resume 命令：恢复上次会话
+   * /resume 命令：恢复最近会话
    */
   private resume(): void {
-    const info = this.sessionStore.info();
-    if (!info) {
+    const latest = this.sessionStore.loadLatest();
+    if (!latest) {
       console.log(`${C.dim}没有可恢复的会话${C.reset}`);
       return;
     }
-    const messages = this.sessionStore.load();
-    if (!messages) {
-      console.log(`${C.dim}会话数据加载失败${C.reset}`);
-      return;
-    }
-    this.engine.restoreMessages(messages);
-    console.log(`✓ 已恢复会话（${info.messageCount} 条消息，${info.timestamp}）`);
+    this.engine.restoreMessages(latest.messages);
+    console.log(`✓ 已恢复会话 ${latest.meta.id}（${latest.meta.messageCount} 条消息，${latest.meta.updatedAt}）`);
   }
 
   /** /history 命令：显示对话历史摘要 */
