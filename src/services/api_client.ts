@@ -36,6 +36,22 @@ export class APIClient {
 
   /** 流式调用，逐 chunk yield（对应 messages.create({stream:true}) + SSE 解析） */
   async *stream(params: StreamParams): AsyncGenerator<StreamChunk> {
+    const maxRetries = 3;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        yield* this.doStream(params);
+        return;
+      } catch (e: any) {
+        const isRetryable = e.status === 429 || e.status === 529 || e.status >= 500 || e.code === 'ECONNRESET';
+        if (!isRetryable || attempt === maxRetries) throw e;
+        const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
+        await new Promise(r => setTimeout(r, delay));
+      }
+    }
+  }
+
+  private async *doStream(params: StreamParams): AsyncGenerator<StreamChunk> {
     const stream = this.client.messages.stream({
       model:      params.model,
       max_tokens: 8096,
