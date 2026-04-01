@@ -8,6 +8,20 @@
  * 2. 懒加载：动态 import() 确保只加载必要模块
  * 3. 两种运行模式：-p 非交互管道模式 / 交互式 REPL
  */
+
+// ── 快速路径：--version / -v 直接退出，不加载任何模块 ──────────
+if (process.argv.includes('--version') || process.argv.includes('-v')) {
+  const fs = require('fs');
+  const path = require('path');
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf-8'));
+    console.log(`tsclaude ${pkg.version}`);
+  } catch {
+    console.log('tsclaude 0.1.0');
+  }
+  process.exit(0);
+}
+
 import { program } from 'commander';
 
 program
