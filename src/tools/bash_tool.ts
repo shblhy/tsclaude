@@ -32,17 +32,28 @@ export class BashTool implements Tool {
     const command = input['command'] as string;
     const timeout = (input['timeout'] as number) ?? 30000;
 
+    const start = Date.now();
     try {
       const output = execSync(command, {
         timeout,
         encoding: 'utf-8',
+        cwd: process.cwd(),
         stdio: ['pipe', 'pipe', 'pipe'],
       });
-      return { content: output || '(命令执行成功，无输出)', isError: false };
+      const elapsed = Date.now() - start;
+      const suffix = elapsed >= 1000 ? `\n(${(elapsed / 1000).toFixed(1)}s)` : '';
+      return { content: (output || '(命令执行成功，无输出)') + suffix, isError: false };
     } catch (e: any) {
+      const elapsed = Date.now() - start;
       const stderr = e.stderr?.toString() ?? '';
       const stdout = e.stdout?.toString() ?? '';
-      const msg    = [stdout, stderr].filter(Boolean).join('\n') || e.message;
+      let msg = [stdout, stderr].filter(Boolean).join('\n') || e.message;
+      if (e.killed) {
+        msg = `命令超时（${(timeout / 1000).toFixed(0)}s 限制）\n${msg}`;
+      }
+      if (elapsed >= 1000) {
+        msg += `\n(${(elapsed / 1000).toFixed(1)}s)`;
+      }
       return { content: msg, isError: true };
     }
   }
