@@ -246,6 +246,7 @@ export class REPL {
             `  /alias    自定义命令别名（add / list / remove）`,
             `  /config   查看或修改运行时配置（list / set / reset）`,
             `  /diff     显示 git diff（--staged / <file>）`,
+            `  /context  将文件内容添加到对话上下文（/context <file>）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -321,6 +322,11 @@ export class REPL {
       case '/diff': {
         const arg = cmd.slice('/diff'.length).trim();
         this.handleDiff(arg);
+        break;
+      }
+      case '/context': {
+        const arg = cmd.slice('/context'.length).trim();
+        this.handleContext(arg);
         break;
       }
       case '/quit':
@@ -743,6 +749,50 @@ export class REPL {
     } catch (e: any) {
       console.log(`${C.error}git diff 失败: ${e.message}${C.reset}`);
     }
+  }
+
+  /** /context 命令：将文件内容注入到对话上下文 */
+  private handleContext(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /context <file> [file2 ...]${C.reset}`);
+      return;
+    }
+
+    const MAX_SIZE = 50 * 1024; // 50KB
+    const filePaths = arg.split(/\s+/);
+    const parts: string[] = [];
+
+    for (const fp of filePaths) {
+      const fullPath = path.isAbsolute(fp) ? fp : path.join(this.config.cwd, fp);
+      try {
+        const stat = fs.statSync(fullPath);
+        if (stat.isDirectory()) {
+          console.log(`${C.error}${fp} 是目录，请指定文件${C.reset}`);
+          continue;
+        }
+        if (stat.size > MAX_SIZE) {
+          console.log(`${C.warn}⚠ ${fp} 较大 (${(stat.size / 1024).toFixed(1)}KB)，内容将被截断${C.reset}`);
+        }
+        let content = fs.readFileSync(fullPath, 'utf-8');
+        if (content.length > MAX_SIZE) {
+          content = content.slice(0, MAX_SIZE) + `\n\n[截断：文件共 ${stat.size} 字节，显示前 ${MAX_SIZE}]`;
+        }
+        const ext = path.extname(fullPath).slice(1) || 'text';
+        parts.push(`文件 ${fp}:\n\`\`\`${ext}\n${content}\n\`\`\``);
+        console.log(`${C.dim}✓ ${fp} (${(stat.size / 1024).toFixed(1)}KB)${C.reset}`);
+      } catch (e: any) {
+        console.log(`${C.error}读取失败: ${fp} — ${e.message}${C.reset}`);
+      }
+    }
+
+    if (parts.length === 0) return;
+
+    // 将文件内容作为用户消息注入对话
+    const contextMsg = parts.join('\n\n');
+    const msgs = this.engine.getMessages();
+    msgs.push({ role: 'user', content: `[上下文文件]\n\n${contextMsg}` });
+    msgs.push({ role: 'assistant', content: `已将 ${parts.length} 个文件加入上下文。` });
+    console.log(`✓ ${parts.length} 个文件已添加到对话上下文`);
   }
 
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
