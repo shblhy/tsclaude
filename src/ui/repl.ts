@@ -277,6 +277,7 @@ export class REPL {
             `  /undo     撤销最后一轮对话`,
             `  /retry    重新发送最后一条消息`,
             `  /doctor   诊断环境配置`,
+            `  /log      显示 git 提交历史（/log [n] [file]）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -365,6 +366,11 @@ export class REPL {
       case '/doctor':
         this.handleDoctor();
         break;
+      case '/log': {
+        const arg = cmd.slice('/log'.length).trim();
+        this.handleLog(arg);
+        break;
+      }
       case '/quit':
         this.shutdown();
         rl.close();
@@ -933,6 +939,48 @@ export class REPL {
     for (const d of diag) {
       const color = d.icon === '✓' ? C.success : d.icon === '✗' ? C.error : C.warn;
       console.log(`  ${color}${d.icon}${C.reset} ${d.name}: ${d.detail}`);
+    }
+  }
+
+  /** /log 命令：显示 git 提交历史 */
+  private handleLog(arg: string): void {
+    try {
+      child_process.execSync('git rev-parse --git-dir', { cwd: this.config.cwd, stdio: 'ignore' });
+    } catch {
+      console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      return;
+    }
+
+    // 解析参数：数字 = 限制条数，非数字 = 文件路径
+    let count = 10;
+    let file = '';
+    if (arg) {
+      const num = parseInt(arg);
+      if (!isNaN(num) && num > 0) {
+        count = num;
+      } else {
+        file = arg;
+      }
+    }
+
+    const fileArg = file ? ` -- ${file}` : '';
+    try {
+      const log = child_process.execSync(
+        `git log --format="%C(yellow)%h%C(reset) %C(dim)%ad%C(reset) %C(cyan)%an%C(reset) %s" --date=short -${count}${fileArg}`,
+        { cwd: this.config.cwd, encoding: 'utf-8', env: { ...process.env, GIT_PAGER: '' } },
+      ).trim();
+
+      if (!log) {
+        console.log(`${C.dim}无提交历史${C.reset}`);
+        return;
+      }
+      console.log(log);
+    } catch (e: any) {
+      if (e.message.includes('does not have any commits')) {
+        console.log(`${C.dim}无提交历史${C.reset}`);
+      } else {
+        console.log(`${C.error}git log 失败: ${e.message}${C.reset}`);
+      }
     }
   }
 
