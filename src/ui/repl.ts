@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -546,6 +546,7 @@ export class REPL {
             `    /head       查看文件头部（/head [N] <file>）`,
             `    /tail       查看文件尾部（/tail [N] <file>）`,
             `    /json       JSON 美化和查询（/json <file> [path]）`,
+            `    /lint       代码质量检查（/lint <file|dir>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -830,6 +831,11 @@ export class REPL {
       case '/json': {
         const arg = cmd.slice('/json'.length).trim();
         this.handleJson(arg);
+        break;
+      }
+      case '/lint': {
+        const arg = cmd.slice('/lint'.length).trim();
+        this.handleLint(arg);
         break;
       }
       case '/quit':
@@ -3616,6 +3622,116 @@ export class REPL {
       }
       console.log('');
     }
+  }
+
+  /** /lint 命令：基本代码质量检查 */
+  private handleLint(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法: /lint <file|dir>${C.reset}`);
+      return;
+    }
+
+    const targetPath = path.isAbsolute(arg) ? arg : path.resolve(this.config.cwd, arg);
+    if (!fs.existsSync(targetPath)) {
+      console.log(`${C.error}路径不存在: ${targetPath}${C.reset}`);
+      return;
+    }
+
+    const CODE_EXTS = new Set(['.ts', '.js', '.tsx', '.jsx', '.mjs', '.cjs']);
+    const filesToLint: string[] = [];
+
+    const stat = fs.statSync(targetPath);
+    if (stat.isDirectory()) {
+      const IGNORE = new Set(['node_modules', '.git', 'dist', 'build']);
+      const walk = (dir: string) => {
+        let entries: fs.Dirent[];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const entry of entries) {
+          if (entry.isDirectory() && IGNORE.has(entry.name)) continue;
+          if (entry.name.startsWith('.') && entry.isDirectory()) continue;
+          const fp = path.join(dir, entry.name);
+          if (entry.isDirectory()) walk(fp);
+          else if (CODE_EXTS.has(path.extname(entry.name))) filesToLint.push(fp);
+        }
+      };
+      walk(targetPath);
+    } else {
+      filesToLint.push(targetPath);
+    }
+
+    if (filesToLint.length === 0) {
+      console.log(`${C.dim}无代码文件可检查${C.reset}`);
+      return;
+    }
+
+    let totalIssues = 0;
+    const fileIssues: Array<{ file: string; count: number }> = [];
+
+    for (const fp of filesToLint) {
+      let content: string;
+      try { content = fs.readFileSync(fp, 'utf-8'); } catch { continue; }
+      const lines = content.split('\n');
+      const issues: Array<{ line: number; rule: string; message: string }> = [];
+
+      // 过长行
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].length > 120) {
+          issues.push({ line: i + 1, rule: 'max-line-length', message: `行长度 ${lines[i].length} > 120` });
+        }
+      }
+
+      // console.log
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(/console\.(log|debug)\s*\(/);
+        if (m) {
+          const trimmed = lines[i].trimStart();
+          if (!trimmed.startsWith('//') && !trimmed.startsWith('*')) {
+            issues.push({ line: i + 1, rule: 'no-console', message: `${m[0].slice(0, -1)}()` });
+          }
+        }
+      }
+
+      // TODO/FIXME
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(/\b(TODO|FIXME|HACK|XXX)\b/);
+        if (m) issues.push({ line: i + 1, rule: 'no-todo', message: `${m[1]} 注释` });
+      }
+
+      // 空 catch
+      for (let i = 0; i < lines.length; i++) {
+        if (/catch\s*[\({]/.test(lines[i]) && i + 1 < lines.length && /^\s*\}\s*$/.test(lines[i + 1])) {
+          issues.push({ line: i + 1, rule: 'no-empty-catch', message: '空 catch 块' });
+        }
+      }
+
+      // 连续空行
+      let blankCount = 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].trim() === '') { blankCount++; if (blankCount === 3) issues.push({ line: i + 1, rule: 'no-multiple-empty-lines', message: '3+ 连续空行' }); }
+        else blankCount = 0;
+      }
+
+      if (issues.length > 0) {
+        const rel = path.relative(stat.isDirectory() ? targetPath : this.config.cwd, fp);
+        fileIssues.push({ file: rel, count: issues.length });
+        console.log(`\n${C.toolRo}${rel}${C.reset}`);
+        for (const issue of issues.slice(0, 10)) {
+          console.log(`  ${C.dim}L${issue.line}${C.reset} ${issue.rule}: ${issue.message}`);
+        }
+        if (issues.length > 10) {
+          console.log(`  ${C.dim}... 还有 ${issues.length - 10} 个问题${C.reset}`);
+        }
+        totalIssues += issues.length;
+      }
+    }
+
+    console.log(`\n${C.dim}─── 检查完成 ───${C.reset}`);
+    console.log(`  文件: ${filesToLint.length}`);
+    console.log(`  问题: ${totalIssues}`);
+    if (totalIssues === 0) {
+      console.log(`  ${C.toolRo}全部通过${C.reset}`);
+    }
+    console.log('');
   }
 
   /** /token 命令：token 用量分析 */
