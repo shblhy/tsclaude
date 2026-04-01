@@ -120,6 +120,7 @@ async function main() {
       for await (const chunk of engine.submit(prompt)) {
         process.stdout.write(chunkToJsonLine(chunk) + '\n');
       }
+      process.stdout.write(JSON.stringify({ type: 'done' }) + '\n');
     } else {
       const chunks: string[] = [];
       for await (const chunk of engine.submit(prompt)) {

@@ -23,6 +23,7 @@ import type { Config } from '../infra/config.js';
 import { InputHistory } from './input_history.js';
 import { McpClient, McpToolAdapter } from '../services/mcp.js';
 import { AliasStore } from './alias_store.js';
+import { TemplateStore } from './template_store.js';
 import { ConfigStore } from '../infra/config_store.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
@@ -70,6 +71,7 @@ export class REPL {
   private inputHistory: InputHistory;
   private mcpClients = new Map<string, McpClient>();
   private aliasStore: AliasStore;
+  private templateStore: TemplateStore;
   private configStore: ConfigStore;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
@@ -94,6 +96,7 @@ export class REPL {
     const histDir = path.join(process.env['HOME'] || '/tmp', '.tsclaude');
     this.inputHistory = new InputHistory(path.join(histDir, 'history.txt'));
     this.aliasStore = new AliasStore();
+    this.templateStore = new TemplateStore();
     this.configStore = new ConfigStore();
   }
 
@@ -183,7 +186,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -372,6 +375,7 @@ export class REPL {
             `    /token       token 用量分析`,
             `    /rename      重命名文件（/rename <old> <new>）`,
             `    /shell       执行 shell 命令（/shell <cmd> 或 !<cmd>）`,
+            `    /template    提示词模板（save/use/list/remove）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -523,6 +527,11 @@ export class REPL {
       case '/shell': {
         const arg = cmd.slice('/shell'.length).trim();
         this.handleShell(arg);
+        break;
+      }
+      case '/template': {
+        const arg = cmd.slice('/template'.length).trim();
+        this.handleTemplate(arg);
         break;
       }
       case '/quit':
@@ -1528,6 +1537,64 @@ export class REPL {
     }
   }
 
+  /** /template 命令：提示词模板管理 */
+  private handleTemplate(arg: string): void {
+    if (!arg || arg === 'list') {
+      const list = this.templateStore.list();
+      if (list.length === 0) {
+        console.log(`${C.dim}无模板。使用 /template save <name> <text> 保存${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}提示词模板（${list.length} 个）：${C.reset}`);
+      for (const [name, text] of list) {
+        const preview = text.length > 60 ? text.slice(0, 57) + '...' : text;
+        console.log(`  ${C.toolRo}${name}${C.reset}  ${C.dim}${preview}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('save ')) {
+      const rest = arg.slice(5).trim();
+      const spaceIdx = rest.indexOf(' ');
+      if (spaceIdx < 0) {
+        console.log(`${C.error}用法: /template save <name> <text>${C.reset}`);
+        return;
+      }
+      const name = rest.slice(0, spaceIdx);
+      const text = rest.slice(spaceIdx + 1).trim();
+      this.templateStore.save(name, text);
+      console.log(`✓ 模板 "${name}" 已保存`);
+      return;
+    }
+
+    if (arg.startsWith('use ')) {
+      const rest = arg.slice(4).trim();
+      const parts = rest.split(/\s+/);
+      const name = parts[0];
+      const args = parts.slice(1);
+      const result = this.templateStore.apply(name, args);
+      if (!result) {
+        console.log(`${C.error}模板不存在: ${name}${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}展开模板 →${C.reset} ${result}`);
+      console.log(`${C.dim}（复制上面内容发送，或直接输入使用）${C.reset}`);
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const name = arg.slice(7).trim();
+      if (this.templateStore.remove(name)) {
+        console.log(`✓ 模板 "${name}" 已删除`);
+      } else {
+        console.log(`${C.error}模板不存在: ${name}${C.reset}`);
+      }
+      return;
+    }
+
+    console.log(`${C.error}用法: /template [save|use|list|remove] <name> [text]${C.reset}`);
+  }
+
   /** /token 命令：token 用量分析 */
   private handleToken(): void {
     const msgs = this.engine.getMessages();
@@ -1743,6 +1810,19 @@ export class REPL {
         const line = await question(rl, prompt);
         lines.push(line);
         if (line.trim() === '"""') break;
+      }
+      return lines.join('\n');
+    }
+
+    // <<EOF heredoc 模式：直到单独一行匹配终止符
+    const heredocMatch = trimmed.match(/^<<(\w+)\s*$/);
+    if (heredocMatch) {
+      const terminator = heredocMatch[1];
+      prompt = `${C.dim}${terminator}> ${C.reset}`;
+      while (true) {
+        const line = await question(rl, prompt);
+        if (line.trim() === terminator) break;
+        lines.push(line);
       }
       return lines.join('\n');
     }
