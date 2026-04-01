@@ -35,7 +35,7 @@ const C = {
 } as const;
 
 /** 只读工具集合 */
-const READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'ListFiles', 'WebFetch']);
+const READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'ListFiles', 'WebFetch', 'GetEnv']);
 
 export class REPL {
   private engine: QueryEngine;

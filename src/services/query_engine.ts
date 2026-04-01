@@ -253,6 +253,11 @@ export class QueryEngine {
     return this.toolRegistry;
   }
 
+  /** 批量注册工具（便捷方法，内部调用 toolRegistry.registerAll） */
+  registerTools(tools: import('../tools/base.js').Tool[]): void {
+    this.toolRegistry.registerAll(tools);
+  }
+
   /** 获取当前对话历史（供持久化使用） */
   getMessages(): MessageParam[] {
     return this.messages;
