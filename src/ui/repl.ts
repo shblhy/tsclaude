@@ -25,6 +25,7 @@ import { McpClient, McpToolAdapter } from '../services/mcp.js';
 import { AliasStore } from './alias_store.js';
 import { TemplateStore } from './template_store.js';
 import { TodoStore } from './todo_store.js';
+import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
@@ -190,7 +191,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -385,6 +386,7 @@ export class REPL {
             `    /stats       代码统计（文件数、行数、语言分布）`,
             `    /outline     文件结构大纲（/outline <file>）`,
             `    /todo        待办管理（add/done/remove/list）`,
+            `    /compare     文件对比（/compare <file1> <file2>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -564,6 +566,11 @@ export class REPL {
       case '/todo': {
         const arg = cmd.slice('/todo'.length).trim();
         this.handleTodo(arg);
+        break;
+      }
+      case '/compare': {
+        const arg = cmd.slice('/compare'.length).trim();
+        this.handleCompare(arg);
         break;
       }
       case '/quit':
@@ -1935,6 +1942,64 @@ export class REPL {
     if (hours < 24) return `${hours}小时前`;
     const days = Math.floor(hours / 24);
     return `${days}天前`;
+  }
+
+  /** /compare 命令：文件对比 */
+  private handleCompare(arg: string): void {
+    const parts = arg.split(/\s+/).filter(Boolean);
+    if (parts.length !== 2) {
+      console.log(`${C.error}用法: /compare <file1> <file2>${C.reset}`);
+      console.log(`${C.dim}对比两个文件的差异，显示 unified diff${C.reset}`);
+      return;
+    }
+
+    const resolve = (p: string) => {
+      if (p.startsWith('~')) p = path.join(os.homedir(), p.slice(1));
+      return path.resolve(p);
+    };
+
+    const file1 = resolve(parts[0]);
+    const file2 = resolve(parts[1]);
+
+    if (!fs.existsSync(file1)) {
+      console.log(`${C.error}文件不存在: ${file1}${C.reset}`);
+      return;
+    }
+    if (!fs.existsSync(file2)) {
+      console.log(`${C.error}文件不存在: ${file2}${C.reset}`);
+      return;
+    }
+
+    try {
+      const content1 = fs.readFileSync(file1, 'utf-8');
+      const content2 = fs.readFileSync(file2, 'utf-8');
+
+      if (content1 === content2) {
+        console.log(`${C.dim}两个文件内容完全相同${C.reset}`);
+        return;
+      }
+
+      const name1 = file1.split('/').slice(-2).join('/');
+      const name2 = file2.split('/').slice(-2).join('/');
+      const diff = simpleUnifiedDiff(name1, content1, content2);
+
+      console.log(`${C.dim}--- ${name1}${C.reset}`);
+      console.log(`${C.dim}+++ ${name2}${C.reset}`);
+      console.log('');
+      // 跳过 diff 的前两行（--- 和 +++），显示剩余
+      const diffLines = diff.split('\n').slice(2);
+      for (const line of diffLines) {
+        if (line.startsWith('-')) {
+          console.log(`${C.error}${line}${C.reset}`);
+        } else if (line.startsWith('+')) {
+          console.log(`${C.toolRo}${line}${C.reset}`);
+        } else {
+          console.log(line);
+        }
+      }
+    } catch (err: any) {
+      console.log(`${C.error}读取文件失败: ${err.message}${C.reset}`);
+    }
   }
 
   /** /token 命令：token 用量分析 */
