@@ -8,6 +8,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Tool, ToolResult } from './base.js';
+import { simpleUnifiedDiff } from './edit_tool.js';
 
 export class WriteTool implements Tool {
   readonly name = 'Write';
@@ -24,7 +25,7 @@ export class WriteTool implements Tool {
   isReadOnly(): boolean { return false; }
   isConcurrencySafe(): boolean { return true; }
 
-  /** 权限描述：显示操作类型和内容预览 */
+  /** 权限描述：新建文件显示行数，已有文件显示 unified diff */
   describeAction(input: Record<string, unknown>): string {
     const filePath = input['file_path'] as string;
     const content  = input['content'] as string;
@@ -32,24 +33,30 @@ export class WriteTool implements Tool {
     const newLines = contentLines.length;
 
     if (!filePath) return 'Write: 无效路径';
-
-    // 内容预览（前 5 行）
-    const preview = contentLines.slice(0, 5).map(l => `  ${l}`).join('\n');
-    const ellipsis = newLines > 5 ? `\n  ... (共 ${newLines} 行)` : '';
+    const fp = filePath.split('/').slice(-2).join('/');
 
     if (!fs.existsSync(filePath)) {
-      return `创建新文件 ${filePath}（${newLines} 行）\n${preview}${ellipsis}`;
+      // 新建文件：显示前几行预览
+      const preview = contentLines.slice(0, 8).map(l => `+${l}`).join('\n');
+      const ellipsis = newLines > 8 ? `\n+... (共 ${newLines} 行)` : '';
+      return `(新建文件) ${fp} +${newLines} 行\n${preview}${ellipsis}`;
     }
 
-    // 文件已存在：计算 diff 摘要
+    // 文件已存在：显示 unified diff
     try {
       const oldContent = fs.readFileSync(filePath, 'utf-8');
+      // 如果内容较短，生成完整 diff
+      if (oldContent.length < 10000 && content.length < 10000) {
+        const diff = simpleUnifiedDiff(fp, oldContent, content);
+        return `覆盖 ${fp}\n${diff}`;
+      }
+      // 内容较长，只显示统计
       const oldLinesArr = oldContent.split('\n');
       const added = contentLines.filter(l => !oldLinesArr.includes(l)).length;
       const removed = oldLinesArr.filter(l => !contentLines.includes(l)).length;
-      return `覆盖 ${filePath}（+${added} -${removed} 行，共 ${newLines} 行）\n${preview}${ellipsis}`;
+      return `覆盖 ${fp}（+${added} -${removed} 行，旧 ${oldLinesArr.length} → 新 ${newLines} 行）`;
     } catch {
-      return `覆盖 ${filePath}（${newLines} 行）\n${preview}${ellipsis}`;
+      return `覆盖 ${fp}（${newLines} 行）`;
     }
   }
 

@@ -2,6 +2,9 @@
  * 测试：Edit 工具 diff 预览
  */
 import * as assert from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
 import { simpleUnifiedDiff } from '../src/tools/edit_tool.js';
 
 // --- 测试 1：基本 diff 格式 ---
@@ -22,7 +25,6 @@ function testMultilineDiff() {
   const diff = simpleUnifiedDiff('file.ts', old, new_);
   assert.ok(diff.includes('-line2'));
   assert.ok(diff.includes('+modified'));
-  // line1 和 line3 作为上下文应以空格开头
   assert.ok(diff.includes(' line1') || diff.includes(' line3'));
   console.log('  ✓ 多行 diff 正确显示修改行');
 }
@@ -77,11 +79,10 @@ function testContextLimit() {
   const old = 'a\nb\nc\nd\ne\nf\ng';
   const new_ = 'a\nb\nc\nMODIFIED\ne\nf\ng';
   const diff = simpleUnifiedDiff('file.ts', old, new_);
-  // 修改在第4行（d→MODIFIED），上下文应最多2行
-  assert.ok(diff.includes(' c'));  // 前缀上下文
+  assert.ok(diff.includes(' c'));
   assert.ok(diff.includes('-d'));
   assert.ok(diff.includes('+MODIFIED'));
-  assert.ok(diff.includes(' e'));  // 后缀上下文
+  assert.ok(diff.includes(' e'));
   console.log('  ✓ 上下文行数限制正确');
 }
 
@@ -89,9 +90,37 @@ function testContextLimit() {
 function testSingleLineReplace() {
   const diff = simpleUnifiedDiff('x.ts', 'old value', 'new value');
   const lines = diff.split('\n');
-  // 应有 header (3行) + diff 行
   assert.ok(lines.length >= 5);
   console.log('  ✓ 单行替换 diff 格式正确');
+}
+
+// --- 测试 9：startLine 参数 ---
+function testStartLine() {
+  const diff = simpleUnifiedDiff('file.ts', 'old line', 'new line', 42);
+  assert.ok(diff.includes('@@ -42,1 +42,1 @@'), `期望包含行号42: ${diff}`);
+  console.log('  ✓ startLine 参数生成正确行号');
+}
+
+// --- 测试 10：describeAction 读取实际文件并定位行号 ---
+function testDescribeActionWithFile() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-edit-desc-'));
+  const tmpFile = path.join(tmpDir, 'test.ts');
+  fs.writeFileSync(tmpFile, 'line1\nline2\nline3\nconst target = "old";\nline5\n');
+
+  const { EditTool } = require('../src/tools/edit_tool.js');
+  const tool = new EditTool();
+  const desc = tool.describeAction({
+    file_path: tmpFile,
+    old_string: 'const target = "old";',
+    new_string: 'const target = "new";',
+  });
+  // old_string 在第4行
+  assert.ok(desc.includes('@@ -4,'), `期望行号从4开始: ${desc}`);
+  assert.ok(desc.includes('-const target = "old";'));
+  assert.ok(desc.includes('+const target = "new";'));
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  console.log('  ✓ describeAction 读取文件定位真实行号');
 }
 
 // --- 运行所有测试 ---
@@ -104,4 +133,6 @@ testCompletelyDifferent();
 testDescribeAction();
 testContextLimit();
 testSingleLineReplace();
+testStartLine();
+testDescribeActionWithFile();
 console.log('全部通过 ✓\n');

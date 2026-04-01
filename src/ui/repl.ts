@@ -72,6 +72,7 @@ export class REPL {
   private aliasStore: AliasStore;
   private configStore: ConfigStore;
   private config: Config;
+  private bookmarks = new Map<string, { index: number; timestamp: number }>();
 
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
@@ -182,7 +183,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -335,6 +336,7 @@ export class REPL {
             `    /sessions    列出历史会话（load <id> 加载）`,
             `    /search      搜索对话历史（/search <keyword>）`,
             `    /undo        撤销最后一轮对话`,
+            `    /bookmark   对话书签（save/load/remove/list）`,
             `    /retry       重新发送最后一条消息`,
             `    /export      导出对话历史为 Markdown`,
             ``,
@@ -360,6 +362,7 @@ export class REPL {
             `    /cat         查看文件（/cat <file> [start:end]）`,
             `    /env         显示环境信息`,
             `    /token       token 用量分析`,
+            `    /rename      重命名文件（/rename <old> <new>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -493,6 +496,16 @@ export class REPL {
       case '/token':
         this.handleToken();
         break;
+      case '/bookmark': {
+        const arg = cmd.slice('/bookmark'.length).trim();
+        this.handleBookmark(arg);
+        break;
+      }
+      case '/rename': {
+        const arg = cmd.slice('/rename'.length).trim();
+        this.handleRename(arg);
+        break;
+      }
       case '/quit':
         this.shutdown();
         rl.close();
@@ -1337,6 +1350,93 @@ export class REPL {
   }
 
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
+  /** /rename 命令：快捷重命名文件 */
+  private handleRename(arg: string): void {
+    const parts = arg.split(/\s+/);
+    if (parts.length < 2) {
+      console.log(`${C.error}用法: /rename <old> <new>${C.reset}`);
+      return;
+    }
+    const src = path.isAbsolute(parts[0]) ? parts[0] : path.join(this.config.cwd, parts[0]);
+    const dst = path.isAbsolute(parts[1]) ? parts[1] : path.join(this.config.cwd, parts[1]);
+
+    if (!fs.existsSync(src)) {
+      console.log(`${C.error}源文件不存在: ${src}${C.reset}`);
+      return;
+    }
+    if (fs.existsSync(dst)) {
+      console.log(`${C.error}目标已存在: ${dst}${C.reset}`);
+      return;
+    }
+
+    try {
+      const dir = path.dirname(dst);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.renameSync(src, dst);
+      console.log(`✓ ${parts[0]} → ${parts[1]}`);
+    } catch (e: any) {
+      console.log(`${C.error}重命名失败: ${e.message}${C.reset}`);
+    }
+  }
+
+  /** /bookmark 命令：对话书签管理 */
+  private handleBookmark(arg: string): void {
+    if (!arg || arg === 'list') {
+      if (this.bookmarks.size === 0) {
+        console.log(`${C.dim}无书签。使用 /bookmark save <name> 保存${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}书签（${this.bookmarks.size} 个）：${C.reset}`);
+      for (const [name, { index, timestamp }] of this.bookmarks) {
+        const time = new Date(timestamp).toLocaleTimeString('zh-CN');
+        console.log(`  ${C.toolRo}${name}${C.reset} → 消息 #${index}（${time}）`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('save ')) {
+      const name = arg.slice(5).trim();
+      if (!name) {
+        console.log(`${C.error}用法: /bookmark save <name>${C.reset}`);
+        return;
+      }
+      const count = this.engine.getMessages().length;
+      this.bookmarks.set(name, { index: count, timestamp: Date.now() });
+      console.log(`✓ 书签 "${name}" 已保存（消息 #${count}）`);
+      return;
+    }
+
+    if (arg.startsWith('load ')) {
+      const name = arg.slice(5).trim();
+      const bm = this.bookmarks.get(name);
+      if (!bm) {
+        console.log(`${C.error}书签不存在: ${name}${C.reset}`);
+        return;
+      }
+      const msgs = this.engine.getMessages();
+      if (bm.index >= msgs.length) {
+        console.log(`${C.dim}书签位置与当前相同，无需回滚${C.reset}`);
+        return;
+      }
+      const removed = msgs.length - bm.index;
+      this.engine.restoreMessages(msgs.slice(0, bm.index));
+      console.log(`✓ 已回滚到书签 "${name}"（移除了 ${removed} 条消息）`);
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const name = arg.slice(7).trim();
+      if (this.bookmarks.delete(name)) {
+        console.log(`✓ 书签 "${name}" 已删除`);
+      } else {
+        console.log(`${C.error}书签不存在: ${name}${C.reset}`);
+      }
+      return;
+    }
+
+    console.log(`${C.error}用法: /bookmark [save|load|remove|list] <name>${C.reset}`);
+  }
+
   /** /token 命令：token 用量分析 */
   private handleToken(): void {
     const msgs = this.engine.getMessages();

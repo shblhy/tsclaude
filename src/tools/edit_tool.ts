@@ -113,14 +113,14 @@ function countOccurrences(text: string, search: string): number {
 }
 
 /** 生成简单的 unified diff 格式（纯字符串操作，无外部依赖） */
-export function simpleUnifiedDiff(fileName: string, oldStr: string, newStr: string): string {
+export function simpleUnifiedDiff(fileName: string, oldStr: string, newStr: string, startLine: number = 1): string {
   const oldLines = oldStr.split('\n');
   const newLines = newStr.split('\n');
 
   const lines: string[] = [
     `--- a/${fileName}`,
     `+++ b/${fileName}`,
-    `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+    `@@ -${startLine},${oldLines.length} +${startLine},${newLines.length} @@`,
   ];
 
   // 找公共前缀行数
