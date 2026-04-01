@@ -24,28 +24,32 @@ export class WriteTool implements Tool {
   isReadOnly(): boolean { return false; }
   isConcurrencySafe(): boolean { return true; }
 
-  /** 权限描述：覆盖时显示 diff 摘要 */
+  /** 权限描述：显示操作类型和内容预览 */
   describeAction(input: Record<string, unknown>): string {
     const filePath = input['file_path'] as string;
     const content  = input['content'] as string;
-    const newLines = (content || '').split('\n').length;
+    const contentLines = (content || '').split('\n');
+    const newLines = contentLines.length;
 
     if (!filePath) return 'Write: 无效路径';
 
+    // 内容预览（前 5 行）
+    const preview = contentLines.slice(0, 5).map(l => `  ${l}`).join('\n');
+    const ellipsis = newLines > 5 ? `\n  ... (共 ${newLines} 行)` : '';
+
     if (!fs.existsSync(filePath)) {
-      return `创建新文件 ${filePath}（${newLines} 行）`;
+      return `创建新文件 ${filePath}（${newLines} 行）\n${preview}${ellipsis}`;
     }
 
     // 文件已存在：计算 diff 摘要
     try {
       const oldContent = fs.readFileSync(filePath, 'utf-8');
-      const oldLines = oldContent.split('\n');
-      const newLinesArr = (content || '').split('\n');
-      const added = newLinesArr.filter(l => !oldLines.includes(l)).length;
-      const removed = oldLines.filter(l => !newLinesArr.includes(l)).length;
-      return `覆盖 ${filePath}（+${added} -${removed} 行，共 ${newLines} 行）`;
+      const oldLinesArr = oldContent.split('\n');
+      const added = contentLines.filter(l => !oldLinesArr.includes(l)).length;
+      const removed = oldLinesArr.filter(l => !contentLines.includes(l)).length;
+      return `覆盖 ${filePath}（+${added} -${removed} 行，共 ${newLines} 行）\n${preview}${ellipsis}`;
     } catch {
-      return `覆盖 ${filePath}（${newLines} 行）`;
+      return `覆盖 ${filePath}（${newLines} 行）\n${preview}${ellipsis}`;
     }
   }
 
