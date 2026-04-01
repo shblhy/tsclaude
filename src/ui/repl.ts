@@ -65,13 +65,13 @@ export class REPL {
       process.exit(0);
     });
 
-    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 退出${C.reset}\n`);
+    console.log(`${C.dim}tsclaude  /help 帮助，Ctrl+C 退出，行尾 \\ 续行${C.reset}\n`);
 
     // REPL 主循环（对应 Claude Code 的 useREPLInput hook）
     while (true) {
       let input: string;
       try {
-        input = await question(rl, C.prompt);
+        input = await this.readMultiline(rl);
       } catch {
         break;
       }
@@ -197,6 +197,25 @@ export class REPL {
     }
     this.engine.restoreMessages(messages);
     console.log(`✓ 已恢复会话（${info.messageCount} 条消息，${info.timestamp}）`);
+  }
+
+  /** 多行输入：行尾 \\ 续行 */
+  private async readMultiline(rl: readline.Interface): Promise<string> {
+    const lines: string[] = [];
+    let prompt = C.prompt;
+
+    while (true) {
+      const line = await question(rl, prompt);
+      if (line.endsWith('\\')) {
+        lines.push(line.slice(0, -1));
+        prompt = `${C.dim}… ${C.reset}`;
+      } else {
+        lines.push(line);
+        break;
+      }
+    }
+
+    return lines.join('\n');
   }
 
   /** 工具调用参数摘要 */
