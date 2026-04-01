@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -547,6 +547,7 @@ export class REPL {
             `    /tail       查看文件尾部（/tail [N] <file>）`,
             `    /json       JSON 美化和查询（/json <file> [path]）`,
             `    /lint       代码质量检查（/lint <file|dir>）`,
+            `    /diffstat   Git diff 可视化统计（/diffstat [ref]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -836,6 +837,11 @@ export class REPL {
       case '/lint': {
         const arg = cmd.slice('/lint'.length).trim();
         this.handleLint(arg);
+        break;
+      }
+      case '/diffstat': {
+        const arg = cmd.slice('/diffstat'.length).trim();
+        this.handleDiffstat(arg);
         break;
       }
       case '/quit':
@@ -3732,6 +3738,89 @@ export class REPL {
       console.log(`  ${C.toolRo}全部通过${C.reset}`);
     }
     console.log('');
+  }
+
+  /** /diffstat 命令：Git diff 可视化统计 */
+  private handleDiffstat(arg: string): void {
+    try {
+      child_process.execSync('git rev-parse --git-dir', { cwd: this.config.cwd, stdio: 'ignore' });
+    } catch {
+      console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      return;
+    }
+
+    const ref = arg || 'HEAD';
+    let output: string;
+    try {
+      // 如果是 HEAD 且没有提交，使用 --cached
+      const gitCmd = arg ? `git diff ${ref} --stat` : 'git diff --stat';
+      output = child_process.execSync(gitCmd, {
+        cwd: this.config.cwd,
+        encoding: 'utf-8',
+        maxBuffer: 1024 * 1024,
+      });
+    } catch {
+      try {
+        output = child_process.execSync(`git diff --cached --stat`, {
+          cwd: this.config.cwd,
+          encoding: 'utf-8',
+          maxBuffer: 1024 * 1024,
+        });
+      } catch {
+        console.log(`${C.error}git diff 失败${C.reset}`);
+        return;
+      }
+    }
+
+    if (!output.trim()) {
+      console.log(`${C.dim}无变更${C.reset}`);
+      return;
+    }
+
+    // 解析 git diff --stat
+    const lines = output.trim().split('\n');
+    const entries: Array<{ file: string; added: number; deleted: number }> = [];
+
+    for (const line of lines) {
+      const match = line.match(/^\s*(.+?)\s*\|\s*(\d+)\s*([+-]*)\s*$/);
+      if (match) {
+        entries.push({
+          file: match[1].trim(),
+          added: (match[3].match(/\+/g) || []).length,
+          deleted: (match[3].match(/-/g) || []).length,
+        });
+      }
+    }
+
+    if (entries.length === 0) {
+      // 直接显示 git 原始输出
+      console.log(output);
+      return;
+    }
+
+    let totalAdded = 0, totalDeleted = 0;
+    const maxFileLen = Math.min(45, Math.max(...entries.map(e => e.file.length)));
+
+    console.log(`\n${C.dim}Git diff 统计:${C.reset}\n`);
+
+    for (const entry of entries) {
+      totalAdded += entry.added;
+      totalDeleted += entry.deleted;
+      const total = entry.added + entry.deleted;
+      const maxBar = 30;
+      const scale = total > maxBar ? maxBar / total : 1;
+      const addBar = Math.round(entry.added * scale);
+      const delBar = Math.round(entry.deleted * scale);
+      const file = entry.file.length > maxFileLen
+        ? '...' + entry.file.slice(-(maxFileLen - 3))
+        : entry.file.padEnd(maxFileLen);
+
+      const addStr = `\x1b[32m${'+'.repeat(addBar)}\x1b[0m`;
+      const delStr = `\x1b[31m${'-'.repeat(delBar)}\x1b[0m`;
+      console.log(`  ${file} │ ${String(total).padStart(4)} ${addStr}${delStr}`);
+    }
+
+    console.log(`\n${C.dim}  ${entries.length} 文件变更, \x1b[32m+${totalAdded}\x1b[0m${C.dim} / \x1b[31m-${totalDeleted}\x1b[0m${C.dim} 行${C.reset}\n`);
   }
 
   /** /token 命令：token 用量分析 */
