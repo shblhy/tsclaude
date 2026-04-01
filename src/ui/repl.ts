@@ -139,6 +139,7 @@ export class REPL {
   private todoStore: TodoStore;
   private snippetStore: SnippetStore;
   private macroStore: MacroStore;
+  private fileWatchers = new Map<string, { watcher: fs.FSWatcher; startedAt: number }>();
   private timerStart: number = 0;
   private timerRunning: boolean = false;
   private timerElapsed: number = 0;
@@ -222,6 +223,9 @@ export class REPL {
 
   /** 优雅退出：保存会话、断开 MCP、保存历史 */
   private shutdown(): void {
+    // 清理文件监视器
+    for (const [, entry] of this.fileWatchers) entry.watcher.close();
+    this.fileWatchers.clear();
     console.log('\n再见！');
     // 保存当前会话
     try {
@@ -262,7 +266,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -466,6 +470,7 @@ export class REPL {
             `    /profile     会话性能分析（tools/slow）`,
             `    /macro       命令宏（define/run/list/remove）`,
             `    /theme       切换配色主题（list 查看可用主题）`,
+            `    /watch       文件变化监视（list/stop）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -675,6 +680,11 @@ export class REPL {
       case '/theme': {
         const arg = cmd.slice('/theme'.length).trim();
         this.handleTheme(arg);
+        break;
+      }
+      case '/watch': {
+        const arg = cmd.slice('/watch'.length).trim();
+        this.handleWatch(arg);
         break;
       }
       case '/quit':
@@ -2412,6 +2422,69 @@ export class REPL {
     C = { ...THEMES[arg] };
     currentThemeName = arg;
     console.log(`✓ 已切换到主题 "${arg}"`);
+  }
+
+  /** /watch 命令：文件变化监视 */
+  private handleWatch(arg: string): void {
+    if (arg === 'list') {
+      if (this.fileWatchers.size === 0) {
+        console.log(`${C.dim}无文件监视中${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}监视中的文件（${this.fileWatchers.size} 个）：${C.reset}`);
+      for (const [fp, entry] of this.fileWatchers) {
+        const short = fp.split('/').slice(-2).join('/');
+        const age = this.formatAge(entry.startedAt);
+        console.log(`  ${C.toolRo}${short}${C.reset} ${C.dim}(${age}开始)${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg === 'stop') {
+      const count = this.fileWatchers.size;
+      for (const [, entry] of this.fileWatchers) entry.watcher.close();
+      this.fileWatchers.clear();
+      console.log(`✓ 已停止所有监视（${count} 个）`);
+      return;
+    }
+
+    if (arg.startsWith('stop ')) {
+      const target = arg.slice(5).trim();
+      const fp = target.startsWith('~') ? path.join(os.homedir(), target.slice(1)) : path.resolve(target);
+      const entry = this.fileWatchers.get(fp);
+      if (!entry) {
+        console.log(`${C.error}未在监视: ${fp}${C.reset}`);
+        return;
+      }
+      entry.watcher.close();
+      this.fileWatchers.delete(fp);
+      console.log(`✓ 已停止监视 ${fp.split('/').slice(-2).join('/')}`);
+      return;
+    }
+
+    if (!arg) {
+      console.log(`${C.error}用法: /watch <file> | /watch list | /watch stop [file]${C.reset}`);
+      return;
+    }
+
+    // 开始监视文件
+    const fp = arg.startsWith('~') ? path.join(os.homedir(), arg.slice(1)) : path.resolve(arg);
+    if (!fs.existsSync(fp)) {
+      console.log(`${C.error}文件不存在: ${fp}${C.reset}`);
+      return;
+    }
+    if (this.fileWatchers.has(fp)) {
+      console.log(`${C.dim}已在监视中: ${fp.split('/').slice(-2).join('/')}${C.reset}`);
+      return;
+    }
+
+    const short = fp.split('/').slice(-2).join('/');
+    const watcher = fs.watch(fp, (event) => {
+      const time = new Date().toLocaleTimeString();
+      console.log(`\n${C.warn}[${time}] ${short} ${event === 'change' ? '已修改' : '已重命名'}${C.reset}`);
+    });
+    this.fileWatchers.set(fp, { watcher, startedAt: Date.now() });
+    console.log(`✓ 开始监视 ${short}（共 ${this.fileWatchers.size} 个）`);
   }
 
   /** /token 命令：token 用量分析 */
