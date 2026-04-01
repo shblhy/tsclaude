@@ -22,6 +22,7 @@ export interface StreamParams {
   system:   string;
   messages: MessageParam[];
   tools:    Array<{ name: string; description: string; input_schema: object }>;
+  maxTokens?: number;
 }
 
 export class APIClient {
@@ -63,7 +64,7 @@ export class APIClient {
 
     const stream = this.client.messages.stream({
       model:      params.model,
-      max_tokens: 8096,
+      max_tokens: params.maxTokens ?? 8096,
       system:     systemBlocks,
       messages:   params.messages,
       tools:      params.tools.length ? (params.tools as Anthropic.Tool[]) : undefined,

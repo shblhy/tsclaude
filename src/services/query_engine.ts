@@ -169,6 +169,7 @@ export class QueryEngine {
       system:   this.buildSystemPrompt(),
       messages: this.messages,
       tools:    this.toolRegistry.getSchema(),
+      maxTokens: this.getMaxTokens(),
     })) {
       if (chunk.type === 'text' && chunk.text) {
         text += chunk.text;
@@ -304,6 +305,14 @@ export class QueryEngine {
   /** 切换模型 */
   setModel(model: string): void {
     this.config.model = model;
+  }
+
+  /** 根据模型自动选择 max_tokens */
+  private getMaxTokens(): number {
+    const lower = this.config.model.toLowerCase();
+    if (lower.includes('opus'))  return 32768;
+    if (lower.includes('haiku')) return 8192;
+    return 16384;
   }
 
   /** 压缩对话：清空历史，插入一条摘要作为上下文 */
