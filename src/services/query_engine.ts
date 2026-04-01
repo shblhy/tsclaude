@@ -40,6 +40,14 @@ export class ToolCallInfo {
 /** yield 类型：文本字符串 或 权限请求 或 token 用量 或 工具调用信息 */
 export type QueryChunk = string | PermissionRequest | UsageInfo | ToolCallInfo;
 
+const MAX_TOOL_OUTPUT = 8000;
+
+/** 截断超长工具输出，防止撑爆上下文 */
+export function truncateToolOutput(content: string): string {
+  if (content.length <= MAX_TOOL_OUTPUT) return content;
+  return content.slice(0, MAX_TOOL_OUTPUT) + `\n\n[输出已截断，共 ${content.length} 字符，显示前 ${MAX_TOOL_OUTPUT}]`;
+}
+
 export class QueryEngine {
   private apiClient:    APIClient;
   private toolRegistry: ToolRegistry;
@@ -113,7 +121,7 @@ export class QueryEngine {
           toolResults.push({
             type:        'tool_result',
             tool_use_id: call.id!,
-            content:     result.content,
+            content:     truncateToolOutput(result.content),
             is_error:    result.isError,
           });
         }
@@ -125,7 +133,7 @@ export class QueryEngine {
       // 顺序执行需要权限或非并发安全的工具
       for (const call of sequential) {
         const result = yield* this.executeOneTool(call.id!, call.name!, call.input ?? {});
-        let content = result.content;
+        let content = truncateToolOutput(result.content);
         // 错误上下文增强：告诉模型可以自动修正
         if (result.isError) {
           content += '\n\n[系统提示: 工具执行出错，请分析错误原因并尝试修正后重试，或换用其他方式完成任务]';
