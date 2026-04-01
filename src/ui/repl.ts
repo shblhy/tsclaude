@@ -152,6 +152,7 @@ export class REPL {
             `  /resume   恢复上次会话`,
             `  /history  查看对话历史摘要`,
             `  /model    查看或切换模型（如 /model claude-sonnet-4-6）`,
+            `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
             `  /quit     退出`,
           ].join('\n'),
         );
@@ -177,6 +178,11 @@ export class REPL {
         } else {
           console.log(`当前模型: ${this.engine.getModel()}`);
         }
+        break;
+      }
+      case '/sessions': {
+        const arg = cmd.slice('/sessions'.length).trim();
+        this.handleSessions(arg);
         break;
       }
       case '/quit':
@@ -231,6 +237,39 @@ export class REPL {
       }
       console.log(`  ${C.dim}${role}:${C.reset} ${preview}`);
     }
+  }
+
+  /** /sessions 命令：列出或加载历史会话 */
+  private handleSessions(arg: string): void {
+    if (arg.startsWith('load ')) {
+      const id = arg.slice(5).trim();
+      if (!id) {
+        console.log(`${C.error}用法: /sessions load <id>${C.reset}`);
+        return;
+      }
+      const messages = this.sessionStore.loadById(id);
+      if (!messages) {
+        console.log(`${C.error}未找到会话: ${id}${C.reset}`);
+        return;
+      }
+      this.sessionStore.switchTo(id);
+      this.engine.restoreMessages(messages);
+      console.log(`✓ 已加载会话 ${id}（${messages.length} 条消息）`);
+      return;
+    }
+
+    const sessions = this.sessionStore.listAll();
+    if (sessions.length === 0) {
+      console.log(`${C.dim}无历史会话${C.reset}`);
+      return;
+    }
+    console.log(`${C.dim}历史会话（最近 10 个）：${C.reset}`);
+    for (const s of sessions.slice(0, 10)) {
+      const time = s.updatedAt.replace('T', ' ').slice(0, 16);
+      const preview = s.firstUserMessage.slice(0, 50) || '(空)';
+      console.log(`  ${C.dim}${s.id}${C.reset}  ${time}  ${s.messageCount}条  ${preview}`);
+    }
+    console.log(`${C.dim}使用 /sessions load <id> 加载指定会话${C.reset}`);
   }
 
   /** 等待指示器（旋转动画） */
