@@ -86,10 +86,12 @@ export class REPL {
       }
 
       // 流式渲染助手回复
+      const spinner = this.startSpinner();
       process.stdout.write(C.assist);
       try {
         for await (const chunk of this.engine.submit(input)) {
           if (chunk instanceof PermissionRequest) {
+            spinner.stop();
             // 暂停流，弹权限对话框，再恢复（对应 PermissionDialog 组件）
             process.stdout.write(C.reset);
             const decision = await this.askPermission(chunk, rl);
@@ -99,6 +101,7 @@ export class REPL {
             this.totalInputTokens  += chunk.inputTokens;
             this.totalOutputTokens += chunk.outputTokens;
           } else if (chunk instanceof ToolCallInfo) {
+            spinner.stop();
             process.stdout.write(C.reset);
             if (chunk.phase === 'start') {
               const argSummary = this.summarizeArgs(chunk.toolName, chunk.args);
@@ -113,10 +116,12 @@ export class REPL {
             }
             process.stdout.write(C.assist);
           } else {
+            spinner.stop();
             process.stdout.write(chunk);
           }
         }
       } catch (e: any) {
+        spinner.stop();
         process.stdout.write(`${C.reset}\n${C.error}错误: ${e.message}${C.reset}`);
       } finally {
         process.stdout.write(C.reset + '\n');
@@ -232,6 +237,24 @@ export class REPL {
       }
       console.log(`  ${C.dim}${role}:${C.reset} ${preview}`);
     }
+  }
+
+  /** 等待指示器（旋转动画） */
+  private startSpinner(): { stop: () => void } {
+    const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let i = 0;
+    let stopped = false;
+    const timer = setInterval(() => {
+      process.stdout.write(`\r${C.dim}${frames[i++ % frames.length]} 思考中...${C.reset}`);
+    }, 80);
+    return {
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        clearInterval(timer);
+        process.stdout.write('\r\x1b[K'); // 清除当前行
+      },
+    };
   }
 
   /** 多行输入：行尾 \\ 续行 */
