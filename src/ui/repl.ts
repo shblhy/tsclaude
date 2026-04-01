@@ -103,6 +103,65 @@ let C = {
 };
 let currentThemeName = 'default';
 
+/** 语法高亮颜色 */
+const SH = {
+  keyword: '\x1b[0;34m',
+  string:  '\x1b[0;33m',
+  comment: '\x1b[2m',
+  number:  '\x1b[0;35m',
+  reset:   '\x1b[0m',
+};
+
+const TS_KEYWORDS = new Set([
+  'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while',
+  'class', 'extends', 'import', 'export', 'from', 'default', 'new', 'this',
+  'async', 'await', 'try', 'catch', 'throw', 'typeof', 'instanceof',
+  'interface', 'type', 'enum', 'implements', 'public', 'private', 'static',
+  'readonly', 'abstract', 'switch', 'case', 'break', 'continue',
+  'true', 'false', 'null', 'undefined', 'void', 'super',
+  'def', 'self', 'pass', 'lambda', 'yield', 'with', 'as', 'in', 'not',
+  'and', 'or', 'is', 'None', 'True', 'False', 'raise', 'except', 'finally',
+  'func', 'package', 'go', 'defer', 'chan', 'select', 'map', 'range', 'struct',
+]);
+
+/** 对代码行应用简单语法高亮 */
+function highlightCode(line: string): string {
+  if (line.trimStart().startsWith('//') || line.trimStart().startsWith('#')) {
+    return `${SH.comment}${line}${SH.reset}`;
+  }
+  let result = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "'" || line[i] === '"' || line[i] === '`') {
+      const q = line[i]; let j = i + 1;
+      while (j < line.length && line[j] !== q) { if (line[j] === '\\') j++; j++; }
+      j++;
+      result += `${SH.string}${line.slice(i, j)}${SH.reset}`; i = j; continue;
+    }
+    if (line[i] === '/' && line[i + 1] === '/') {
+      result += `${SH.comment}${line.slice(i)}${SH.reset}`; break;
+    }
+    if (/[0-9]/.test(line[i]) && (i === 0 || !/[a-zA-Z_]/.test(line[i - 1]))) {
+      let j = i; while (j < line.length && /[0-9.]/.test(line[j])) j++;
+      result += `${SH.number}${line.slice(i, j)}${SH.reset}`; i = j; continue;
+    }
+    if (/[a-zA-Z_]/.test(line[i])) {
+      let j = i; while (j < line.length && /[a-zA-Z0-9_]/.test(line[j])) j++;
+      const word = line.slice(i, j);
+      result += TS_KEYWORDS.has(word) ? `${SH.keyword}${word}${SH.reset}` : word;
+      i = j; continue;
+    }
+    result += line[i]; i++;
+  }
+  return result;
+}
+
+/** 判断文件是否为代码文件 */
+function isCodeFile(filePath: string): boolean {
+  const ext = filePath.split('.').pop()?.toLowerCase() || '';
+  return ['ts', 'tsx', 'js', 'jsx', 'py', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'rb', 'sh', 'zsh', 'bash'].includes(ext);
+}
+
 /** 根据错误类型生成友好的错误消息 */
 function formatApiError(error: any): string {
   const msg = error.message || String(error);
@@ -2887,11 +2946,13 @@ export class REPL {
 
     const relPath = filePath.startsWith(this.config.cwd + '/') ? filePath.slice(this.config.cwd.length + 1) : filePath;
     console.log(`${C.toolRo}── ${relPath} (${start}-${end}/${total}) ──${C.reset}`);
+    const useHighlight = isCodeFile(filePath);
 
     const selected = allLines.slice(start - 1, end);
     for (let i = 0; i < selected.length; i++) {
       const lineNum = String(start + i).padStart(4);
-      console.log(`${C.dim}${lineNum}${C.reset} │ ${selected[i]}`);
+      const highlighted = useHighlight ? highlightCode(selected[i]) : selected[i];
+      console.log(`${C.dim}${lineNum}${C.reset} │ ${highlighted}`);
     }
 
     // 添加到上下文
