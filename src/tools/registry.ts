@@ -9,6 +9,7 @@ import type { Config } from '../infra/config.js';
 import { ReadTool } from './read_tool.js';
 import { BashTool } from './bash_tool.js';
 import { WriteTool } from './write_tool.js';
+import { GlobTool } from './glob_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -16,6 +17,7 @@ export class ToolRegistry {
   constructor(config: Config) {
     // 只读工具：始终注册
     this.register(new ReadTool());
+    this.register(new GlobTool());
 
     // 写操作工具：noTools 模式下不注册
     if (!config.noTools) {
