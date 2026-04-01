@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -550,6 +550,7 @@ export class REPL {
             `    /diffstat   Git diff 可视化统计（/diffstat [ref]）`,
             `    /envcheck   环境健康检查`,
             `    /base64     Base64 编解码（/base64 encode|decode <text>）`,
+            `    /hash       文件哈希计算（/hash [algo] <file>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -852,6 +853,11 @@ export class REPL {
       case '/base64': {
         const arg = cmd.slice('/base64'.length).trim();
         this.handleBase64(arg);
+        break;
+      }
+      case '/hash': {
+        const arg = cmd.slice('/hash'.length).trim();
+        this.handleHash(arg);
         break;
       }
       case '/quit':
@@ -3992,6 +3998,62 @@ export class REPL {
           console.log(`\n  ${C.dim}(自动编码)${C.reset} ${encoded}\n`);
         }
     }
+  }
+
+  /** /hash 命令：文件哈希计算 */
+  private handleHash(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法: /hash [algo] <file>${C.reset}`);
+      console.log(`${C.dim}  /hash file.txt          显示 MD5/SHA1/SHA256${C.reset}`);
+      console.log(`${C.dim}  /hash sha256 file.txt   指定算法${C.reset}`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const ALGOS = new Set(['md5', 'sha1', 'sha256', 'sha512', 'sha384']);
+    let algorithm: string | null = null;
+    let filePath: string;
+
+    if (parts.length >= 2 && ALGOS.has(parts[0].toLowerCase())) {
+      algorithm = parts[0].toLowerCase();
+      filePath = parts.slice(1).join(' ');
+    } else {
+      filePath = parts.join(' ');
+    }
+
+    filePath = path.isAbsolute(filePath) ? filePath : path.resolve(this.config.cwd, filePath);
+
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${filePath}${C.reset}`);
+      return;
+    }
+
+    let content: Buffer;
+    try {
+      content = fs.readFileSync(filePath);
+    } catch {
+      console.log(`${C.error}无法读取文件${C.reset}`);
+      return;
+    }
+
+    const fmtSize = (bytes: number) => {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    };
+
+    console.log(`\n${C.dim}${path.basename(filePath)} (${fmtSize(content.length)}):${C.reset}\n`);
+
+    if (algorithm) {
+      const hash = crypto.createHash(algorithm).update(content).digest('hex');
+      console.log(`  ${algorithm.toUpperCase().padEnd(8)} ${hash}`);
+    } else {
+      for (const algo of ['md5', 'sha1', 'sha256']) {
+        const hash = crypto.createHash(algo).update(content).digest('hex');
+        console.log(`  ${algo.toUpperCase().padEnd(8)} ${hash}`);
+      }
+    }
+    console.log('');
   }
 
   /** /token 命令：token 用量分析 */
