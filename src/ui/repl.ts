@@ -11,11 +11,14 @@
  * - handleCommand()         ← commands/ 目录
  */
 import * as readline from 'node:readline';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { QueryEngine } from '../services/query_engine.js';
 import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
 import { SessionStore } from '../services/session_store.js';
 import type { Config } from '../infra/config.js';
+import { InputHistory } from './input_history.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 const C = {
@@ -30,6 +33,7 @@ const C = {
 export class REPL {
   private engine: QueryEngine;
   private sessionStore: SessionStore;
+  private inputHistory: InputHistory;
 
   private totalInputTokens  = 0;
   private totalOutputTokens = 0;
@@ -38,6 +42,8 @@ export class REPL {
   constructor(config: Config, apiKey: string) {
     this.engine = new QueryEngine(config, apiKey);
     this.sessionStore = new SessionStore(config.cwd);
+    const histDir = path.join(process.env['HOME'] || '/tmp', '.tsclaude');
+    this.inputHistory = new InputHistory(path.join(histDir, 'history.txt'));
   }
 
   /** --continue 模式：启动前自动恢复最近会话 */
@@ -56,6 +62,8 @@ export class REPL {
       input:  process.stdin,
       output: process.stdout,
       terminal: true,
+      history: this.inputHistory.entries(),
+      historySize: 500,
     });
 
     // 处理 Ctrl+C
@@ -78,6 +86,10 @@ export class REPL {
 
       input = input.trim();
       if (!input) continue;
+
+      // 记录输入历史
+      this.inputHistory.add(input);
+      this.inputHistory.save();
 
       // 斜杠命令（对应 Claude Code 的 commands/ 目录）
       if (input.startsWith('/')) {
@@ -156,6 +168,7 @@ export class REPL {
             `  /model    查看或切换模型（如 /model claude-sonnet-4-6）`,
             `  /sessions 列出历史会话（/sessions load <id> 加载指定会话）`,
             `  /cost     显示 token 用量和预估费用`,
+            `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
         );
