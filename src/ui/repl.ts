@@ -31,17 +31,77 @@ import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
-const C = {
-  prompt: '\x1b[1;36m❯ \x1b[0m',   // 青色加粗：用户输入提示符
-  assist: '\x1b[0;32m',             // 绿色：助手回复
-  warn:   '\x1b[1;33m',             // 黄色：权限警告
-  error:  '\x1b[0;31m',             // 红色：错误信息
-  dim:    '\x1b[2m',                // 暗色：辅助信息（只读工具结果）
-  success:'\x1b[0;32m',             // 绿色：写操作成功
-  toolRo: '\x1b[0;36m',             // 青色：只读工具名
-  toolRw: '\x1b[0;33m',             // 黄色：写操作工具名
+/** 主题定义 */
+const THEMES: Record<string, typeof C> = {
+  default: {
+    prompt: '\x1b[1;36m❯ \x1b[0m',
+    assist: '\x1b[0;32m',
+    warn:   '\x1b[1;33m',
+    error:  '\x1b[0;31m',
+    dim:    '\x1b[2m',
+    success:'\x1b[0;32m',
+    toolRo: '\x1b[0;36m',
+    toolRw: '\x1b[0;33m',
+    reset:  '\x1b[0m',
+  },
+  ocean: {
+    prompt: '\x1b[1;34m❯ \x1b[0m',
+    assist: '\x1b[0;34m',
+    warn:   '\x1b[1;35m',
+    error:  '\x1b[0;31m',
+    dim:    '\x1b[2m',
+    success:'\x1b[0;36m',
+    toolRo: '\x1b[0;34m',
+    toolRw: '\x1b[0;35m',
+    reset:  '\x1b[0m',
+  },
+  forest: {
+    prompt: '\x1b[1;32m❯ \x1b[0m',
+    assist: '\x1b[0;32m',
+    warn:   '\x1b[0;33m',
+    error:  '\x1b[0;31m',
+    dim:    '\x1b[2m',
+    success:'\x1b[0;32m',
+    toolRo: '\x1b[0;32m',
+    toolRw: '\x1b[0;33m',
+    reset:  '\x1b[0m',
+  },
+  sunset: {
+    prompt: '\x1b[1;35m❯ \x1b[0m',
+    assist: '\x1b[0;33m',
+    warn:   '\x1b[1;31m',
+    error:  '\x1b[0;31m',
+    dim:    '\x1b[2m',
+    success:'\x1b[0;35m',
+    toolRo: '\x1b[0;35m',
+    toolRw: '\x1b[0;31m',
+    reset:  '\x1b[0m',
+  },
+  mono: {
+    prompt: '\x1b[1m❯ \x1b[0m',
+    assist: '\x1b[0m',
+    warn:   '\x1b[1m',
+    error:  '\x1b[1m',
+    dim:    '\x1b[2m',
+    success:'\x1b[0m',
+    toolRo: '\x1b[2m',
+    toolRw: '\x1b[1m',
+    reset:  '\x1b[0m',
+  },
+};
+
+let C = {
+  prompt: '\x1b[1;36m❯ \x1b[0m',
+  assist: '\x1b[0;32m',
+  warn:   '\x1b[1;33m',
+  error:  '\x1b[0;31m',
+  dim:    '\x1b[2m',
+  success:'\x1b[0;32m',
+  toolRo: '\x1b[0;36m',
+  toolRw: '\x1b[0;33m',
   reset:  '\x1b[0m',
-} as const;
+};
+let currentThemeName = 'default';
 
 /** 根据错误类型生成友好的错误消息 */
 function formatApiError(error: any): string {
@@ -202,7 +262,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -405,6 +465,7 @@ export class REPL {
             `    /timer       会话计时器（start/stop/reset/lap）`,
             `    /profile     会话性能分析（tools/slow）`,
             `    /macro       命令宏（define/run/list/remove）`,
+            `    /theme       切换配色主题（list 查看可用主题）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -609,6 +670,11 @@ export class REPL {
       case '/macro': {
         const arg = cmd.slice('/macro'.length).trim();
         await this.handleMacro(arg, rl);
+        break;
+      }
+      case '/theme': {
+        const arg = cmd.slice('/theme'.length).trim();
+        this.handleTheme(arg);
         break;
       }
       case '/quit':
@@ -2317,6 +2383,35 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /macro [define|run|list|remove] <name> [commands]${C.reset}`);
+  }
+
+  /** /theme 命令：切换配色主题 */
+  private handleTheme(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}当前主题: ${C.toolRo}${currentThemeName}${C.reset}`);
+      console.log(`${C.dim}可用主题: ${Object.keys(THEMES).join(', ')}${C.reset}`);
+      return;
+    }
+
+    if (arg === 'list') {
+      console.log(`${C.dim}可用主题：${C.reset}`);
+      for (const name of Object.keys(THEMES)) {
+        const mark = name === currentThemeName ? `${C.toolRo}* ` : '  ';
+        const theme = THEMES[name];
+        console.log(`${mark}${theme.assist}${name}${C.reset} — ${theme.toolRo}工具${C.reset} ${theme.warn}警告${C.reset} ${theme.error}错误${C.reset}`);
+      }
+      return;
+    }
+
+    if (!(arg in THEMES)) {
+      console.log(`${C.error}未知主题: ${arg}${C.reset}`);
+      console.log(`${C.dim}可用: ${Object.keys(THEMES).join(', ')}${C.reset}`);
+      return;
+    }
+
+    C = { ...THEMES[arg] };
+    currentThemeName = arg;
+    console.log(`✓ 已切换到主题 "${arg}"`);
   }
 
   /** /token 命令：token 用量分析 */
