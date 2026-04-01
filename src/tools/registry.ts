@@ -12,6 +12,7 @@ import { WriteTool } from './write_tool.js';
 import { EditTool } from './edit_tool.js';
 import { GlobTool } from './glob_tool.js';
 import { GrepTool } from './grep_tool.js';
+import { NotebookEditTool } from './notebook_edit_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -27,6 +28,7 @@ export class ToolRegistry {
       this.register(new BashTool());
       this.register(new WriteTool());
       this.register(new EditTool());
+      this.register(new NotebookEditTool());
     }
   }
 
