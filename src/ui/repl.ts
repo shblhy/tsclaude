@@ -16,6 +16,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import * as child_process from 'node:child_process';
 import * as crypto from 'node:crypto';
+import * as net from 'node:net';
 import { QueryEngine } from '../services/query_engine.js';
 import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
@@ -327,7 +328,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -554,6 +555,7 @@ export class REPL {
             `    /count      代码行数统计（/count [dir]）`,
             `    /deps       项目依赖分析（/deps [dir]）`,
             `    /changelog  Git 变更日志（/changelog [n]）`,
+            `    /portcheck  端口占用检测（/portcheck 3000,8080）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -876,6 +878,11 @@ export class REPL {
       case '/changelog': {
         const arg = cmd.slice('/changelog'.length).trim();
         this.handleChangelog(arg);
+        break;
+      }
+      case '/portcheck': {
+        const arg = cmd.slice('/portcheck'.length).trim();
+        this.handlePortcheck(arg);
         break;
       }
       case '/quit':
@@ -4362,6 +4369,84 @@ export class REPL {
         console.log(`${C.error}执行 git log 失败: ${e.message}${C.reset}`);
       }
     }
+  }
+
+  /** /portcheck 命令：端口占用检测 */
+  private handlePortcheck(arg: string): void {
+    if (!arg) {
+      // 默认检测常用开发端口
+      arg = '3000,3001,4200,5000,5173,8000,8080,8888';
+    }
+
+    const ports: number[] = [];
+    for (const part of arg.split(/[,\s]+/)) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const rangeMatch = trimmed.match(/^(\d+)-(\d+)$/);
+      if (rangeMatch) {
+        const start = parseInt(rangeMatch[1], 10);
+        const end = parseInt(rangeMatch[2], 10);
+        if (start > 0 && end >= start && end <= 65535 && (end - start) <= 100) {
+          for (let p = start; p <= end; p++) ports.push(p);
+        }
+        continue;
+      }
+      const num = parseInt(trimmed, 10);
+      if (num > 0 && num <= 65535) ports.push(num);
+    }
+
+    if (ports.length === 0) {
+      console.log(`${C.error}无有效端口号${C.reset}`);
+      return;
+    }
+
+    const SERVICES: Record<number, string> = {
+      22: 'SSH', 80: 'HTTP', 443: 'HTTPS', 3000: 'Dev Server',
+      3306: 'MySQL', 5432: 'PostgreSQL', 6379: 'Redis',
+      8080: 'HTTP Alt', 8443: 'HTTPS Alt', 5000: 'Flask/Dev',
+      27017: 'MongoDB', 9200: 'Elasticsearch', 8888: 'Jupyter',
+      4200: 'Angular', 5173: 'Vite', 3001: 'Dev Server',
+      8000: 'Django/FastAPI',
+    };
+
+    console.log(`\n${C.dim}检测 ${ports.length} 个端口...${C.reset}\n`);
+
+    const checkPort = (port: number): Promise<boolean> => {
+      return new Promise(resolve => {
+        const socket = new net.Socket();
+        socket.setTimeout(1000);
+        socket.on('connect', () => { socket.destroy(); resolve(true); });
+        socket.on('timeout', () => { socket.destroy(); resolve(false); });
+        socket.on('error', () => { socket.destroy(); resolve(false); });
+        socket.connect(port, '127.0.0.1');
+      });
+    };
+
+    Promise.all(ports.map(async (port) => {
+      const open = await checkPort(port);
+      return { port, open };
+    })).then(results => {
+      const openPorts = results.filter(r => r.open);
+      const closedPorts = results.filter(r => !r.open);
+
+      if (openPorts.length > 0) {
+        console.log(`  ${C.dim}已占用端口:${C.reset}`);
+        for (const { port } of openPorts) {
+          const service = SERVICES[port] || '';
+          const svc = service ? ` (${service})` : '';
+          console.log(`    ● ${port}${svc} — 已监听`);
+        }
+      }
+      if (closedPorts.length > 0) {
+        console.log(`  ${C.dim}空闲端口:${C.reset}`);
+        for (const { port } of closedPorts) {
+          const service = SERVICES[port] || '';
+          const svc = service ? ` (${service})` : '';
+          console.log(`    ○ ${port}${svc} — 空闲`);
+        }
+      }
+      console.log(`\n  ${C.dim}占用: ${openPorts.length}  空闲: ${closedPorts.length}  共: ${results.length}${C.reset}\n`);
+    });
   }
 
   /** /token 命令：token 用量分析 */
