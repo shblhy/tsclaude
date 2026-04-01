@@ -8,6 +8,7 @@ import type { Tool } from './base.js';
 import type { Config } from '../infra/config.js';
 import { ReadTool } from './read_tool.js';
 import { BashTool } from './bash_tool.js';
+import { WriteTool } from './write_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -19,6 +20,7 @@ export class ToolRegistry {
     // 写操作工具：noTools 模式下不注册
     if (!config.noTools) {
       this.register(new BashTool());
+      this.register(new WriteTool());
     }
   }
 
