@@ -20,6 +20,7 @@ import { SessionStore } from '../services/session_store.js';
 import type { Config } from '../infra/config.js';
 import { InputHistory } from './input_history.js';
 import { McpClient, McpToolAdapter } from '../services/mcp.js';
+import { AliasStore } from './alias_store.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 const C = {
@@ -42,6 +43,7 @@ export class REPL {
   private sessionStore: SessionStore;
   private inputHistory: InputHistory;
   private mcpClients = new Map<string, McpClient>();
+  private aliasStore: AliasStore;
   private config: Config;
 
   private totalInputTokens  = 0;
@@ -56,6 +58,7 @@ export class REPL {
     this.sessionStore = new SessionStore(config.cwd);
     const histDir = path.join(process.env['HOME'] || '/tmp', '.tsclaude');
     this.inputHistory = new InputHistory(path.join(histDir, 'history.txt'));
+    this.aliasStore = new AliasStore();
   }
 
   /** 连接配置的 MCP servers，注册工具到 ToolRegistry */
@@ -236,6 +239,7 @@ export class REPL {
             `  /run      执行脚本文件（/run <file.txt>，每行一条消息）`,
             `  /search   搜索对话历史（/search <keyword>）`,
             `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
+            `  /alias    自定义命令别名（add / list / remove）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -298,13 +302,25 @@ export class REPL {
         this.searchHistory(arg);
         break;
       }
+      case '/alias': {
+        const arg = cmd.slice('/alias'.length).trim();
+        this.handleAlias(arg);
+        break;
+      }
       case '/quit':
         this.shutdown();
         rl.close();
         process.exit(0);
         break;
-      default:
-        console.log(`${C.error}未知命令: ${cmd}${C.reset}`);
+      default: {
+        // 检查是否是别名
+        const aliasCmd = this.aliasStore.get(name.slice(1)); // 去掉 /
+        if (aliasCmd) {
+          await this.handleCommand(aliasCmd, rl);
+        } else {
+          console.log(`${C.error}未知命令: ${cmd}${C.reset}`);
+        }
+      }
     }
   }
 
@@ -552,6 +568,58 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /mcp list | connect <name> <cmd> [args] | disconnect <name>${C.reset}`);
+  }
+
+  /** /alias 命令：管理自定义命令别名 */
+  private handleAlias(arg: string): void {
+    if (!arg || arg === 'list') {
+      const aliases = this.aliasStore.list();
+      if (aliases.length === 0) {
+        console.log(`${C.dim}无自定义别名${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}自定义别名（${aliases.length} 个）：${C.reset}`);
+      for (const [name, cmd] of aliases) {
+        console.log(`  ${C.toolRo}/${name}${C.reset} → ${C.dim}${cmd}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('add ')) {
+      const rest = arg.slice(4).trim();
+      // 格式：add <name> "<command>" 或 add <name> <command>
+      const spaceIdx = rest.indexOf(' ');
+      if (spaceIdx === -1) {
+        console.log(`${C.error}用法: /alias add <name> <command>${C.reset}`);
+        return;
+      }
+      const name = rest.slice(0, spaceIdx);
+      let command = rest.slice(spaceIdx + 1).trim();
+      // 去掉包裹的引号
+      if ((command.startsWith('"') && command.endsWith('"')) ||
+          (command.startsWith("'") && command.endsWith("'"))) {
+        command = command.slice(1, -1);
+      }
+      this.aliasStore.add(name, command);
+      console.log(`✓ 别名已添加: /${name} → ${command}`);
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const name = arg.slice(7).trim();
+      if (!name) {
+        console.log(`${C.error}用法: /alias remove <name>${C.reset}`);
+        return;
+      }
+      if (this.aliasStore.remove(name)) {
+        console.log(`✓ 别名已删除: /${name}`);
+      } else {
+        console.log(`${C.error}别名 "${name}" 不存在${C.reset}`);
+      }
+      return;
+    }
+
+    console.log(`${C.error}用法: /alias list | add <name> <command> | remove <name>${C.reset}`);
   }
 
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
