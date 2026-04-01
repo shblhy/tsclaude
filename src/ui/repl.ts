@@ -21,6 +21,7 @@ import type { Config } from '../infra/config.js';
 import { InputHistory } from './input_history.js';
 import { McpClient, McpToolAdapter } from '../services/mcp.js';
 import { AliasStore } from './alias_store.js';
+import { ConfigStore } from '../infra/config_store.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 const C = {
@@ -44,6 +45,7 @@ export class REPL {
   private inputHistory: InputHistory;
   private mcpClients = new Map<string, McpClient>();
   private aliasStore: AliasStore;
+  private configStore: ConfigStore;
   private config: Config;
 
   private totalInputTokens  = 0;
@@ -59,6 +61,7 @@ export class REPL {
     const histDir = path.join(process.env['HOME'] || '/tmp', '.tsclaude');
     this.inputHistory = new InputHistory(path.join(histDir, 'history.txt'));
     this.aliasStore = new AliasStore();
+    this.configStore = new ConfigStore();
   }
 
   /** 连接配置的 MCP servers，注册工具到 ToolRegistry */
@@ -240,6 +243,7 @@ export class REPL {
             `  /search   搜索对话历史（/search <keyword>）`,
             `  /mcp     MCP 服务器管理（list / connect / disconnect）`,
             `  /alias    自定义命令别名（add / list / remove）`,
+            `  /config   查看或修改运行时配置（list / set / reset）`,
             `  /export   导出对话历史为 Markdown 文件`,
             `  /quit     退出`,
           ].join('\n'),
@@ -305,6 +309,11 @@ export class REPL {
       case '/alias': {
         const arg = cmd.slice('/alias'.length).trim();
         this.handleAlias(arg);
+        break;
+      }
+      case '/config': {
+        const arg = cmd.slice('/config'.length).trim();
+        this.handleConfig(arg);
         break;
       }
       case '/quit':
@@ -620,6 +629,64 @@ export class REPL {
     }
 
     console.log(`${C.error}用法: /alias list | add <name> <command> | remove <name>${C.reset}`);
+  }
+
+  /** /config 命令：查看和修改运行时配置 */
+  private handleConfig(arg: string): void {
+    if (!arg || arg === 'list') {
+      const keys = this.configStore.configurableKeys();
+      console.log(`${C.dim}─── 运行时配置 ───${C.reset}`);
+      for (const key of keys) {
+        const stored = this.configStore.get(key);
+        const current = (this.config as unknown as Record<string, unknown>)[key];
+        const source = stored !== undefined ? '(已自定义)' : '(默认)';
+        console.log(`  ${C.toolRo}${key}${C.reset} = ${current} ${C.dim}${source}${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('set ')) {
+      const rest = arg.slice(4).trim();
+      const spaceIdx = rest.indexOf(' ');
+      if (spaceIdx === -1) {
+        console.log(`${C.error}用法: /config set <key> <value>${C.reset}`);
+        return;
+      }
+      const key = rest.slice(0, spaceIdx);
+      const value = rest.slice(spaceIdx + 1).trim();
+
+      if (!this.configStore.configurableKeys().includes(key)) {
+        console.log(`${C.error}不可配置的项: ${key}${C.reset}`);
+        console.log(`${C.dim}可配置项: ${this.configStore.configurableKeys().join(', ')}${C.reset}`);
+        return;
+      }
+
+      this.configStore.setFromString(key, value);
+      this.configStore.applyTo(this.config);
+      // 同步到 QueryEngine（model 需要特殊处理）
+      if (key === 'model') {
+        this.engine.setModel(value);
+      }
+      const displayValue = this.configStore.get(key);
+      console.log(`✓ ${key} = ${displayValue}`);
+      return;
+    }
+
+    if (arg.startsWith('reset ')) {
+      const key = arg.slice(6).trim();
+      if (!key) {
+        console.log(`${C.error}用法: /config reset <key>${C.reset}`);
+        return;
+      }
+      if (this.configStore.remove(key)) {
+        console.log(`✓ ${key} 已恢复默认值`);
+      } else {
+        console.log(`${C.dim}${key} 未被自定义${C.reset}`);
+      }
+      return;
+    }
+
+    console.log(`${C.error}用法: /config list | set <key> <value> | reset <key>${C.reset}`);
   }
 
   /** /run 命令：读取脚本文件，每行作为一条消息顺序执行 */
