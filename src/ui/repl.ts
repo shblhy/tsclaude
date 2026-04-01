@@ -26,6 +26,7 @@ import { AliasStore } from './alias_store.js';
 import { TemplateStore } from './template_store.js';
 import { TodoStore } from './todo_store.js';
 import { SnippetStore } from './snippet_store.js';
+import { MacroStore } from './macro_store.js';
 import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
 
@@ -77,6 +78,7 @@ export class REPL {
   private templateStore: TemplateStore;
   private todoStore: TodoStore;
   private snippetStore: SnippetStore;
+  private macroStore: MacroStore;
   private timerStart: number = 0;
   private timerRunning: boolean = false;
   private timerElapsed: number = 0;
@@ -110,6 +112,7 @@ export class REPL {
     this.templateStore = new TemplateStore();
     this.todoStore = new TodoStore();
     this.snippetStore = new SnippetStore();
+    this.macroStore = new MacroStore();
     this.configStore = new ConfigStore();
   }
 
@@ -199,7 +202,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -401,6 +404,7 @@ export class REPL {
             `    /snippet     代码片段管理（save/list/show/use/remove）`,
             `    /timer       会话计时器（start/stop/reset/lap）`,
             `    /profile     会话性能分析（tools/slow）`,
+            `    /macro       命令宏（define/run/list/remove）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -600,6 +604,11 @@ export class REPL {
       case '/profile': {
         const arg = cmd.slice('/profile'.length).trim();
         this.handleProfile(arg);
+        break;
+      }
+      case '/macro': {
+        const arg = cmd.slice('/macro'.length).trim();
+        await this.handleMacro(arg, rl);
         break;
       }
       case '/quit':
@@ -2243,6 +2252,71 @@ export class REPL {
     console.log(`  最快 / 最慢 ${fmt(minMs)} / ${fmt(maxMs)}`);
     console.log(`  工具调用    ${totalTools} 次`);
     console.log(`${C.dim}提示: /profile tools 查看工具统计, /profile slow 查看最慢响应${C.reset}`);
+  }
+
+  /** /macro 命令：命令宏 */
+  private async handleMacro(arg: string, rl: readline.Interface): Promise<void> {
+    if (!arg || arg === 'list') {
+      const items = this.macroStore.list();
+      if (items.length === 0) {
+        console.log(`${C.dim}无宏。使用 /macro define <name> <cmd1;cmd2;...> 定义${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}命令宏（共 ${items.length} 个）：${C.reset}`);
+      for (const item of items) {
+        const cmds = item.commands.join(' ; ');
+        const preview = cmds.length > 60 ? cmds.slice(0, 60) + '...' : cmds;
+        console.log(`  ${C.toolRo}${item.name}${C.reset} — ${preview} ${C.dim}(${item.commands.length} 步)${C.reset}`);
+      }
+      return;
+    }
+
+    if (arg.startsWith('define ')) {
+      const rest = arg.slice(7).trim();
+      const spaceIdx = rest.indexOf(' ');
+      if (spaceIdx < 0) {
+        console.log(`${C.error}用法: /macro define <name> <cmd1;cmd2;...>${C.reset}`);
+        return;
+      }
+      const name = rest.slice(0, spaceIdx);
+      const cmdStr = rest.slice(spaceIdx + 1).trim();
+      const commands = cmdStr.split(';').map(s => s.trim()).filter(Boolean);
+      if (commands.length === 0) {
+        console.log(`${C.error}至少需要一条命令${C.reset}`);
+        return;
+      }
+      this.macroStore.define(name, commands);
+      console.log(`✓ 宏 "${name}" 已定义（${commands.length} 步）`);
+      return;
+    }
+
+    if (arg.startsWith('run ')) {
+      const name = arg.slice(4).trim();
+      const macro = this.macroStore.get(name);
+      if (!macro) {
+        console.log(`${C.error}宏 "${name}" 不存在${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}执行宏 "${name}"（${macro.commands.length} 步）...${C.reset}`);
+      for (let i = 0; i < macro.commands.length; i++) {
+        const cmd = macro.commands[i];
+        console.log(`${C.dim}[${i + 1}/${macro.commands.length}] ${cmd}${C.reset}`);
+        await this.handleCommand(cmd, rl);
+      }
+      return;
+    }
+
+    if (arg.startsWith('remove ')) {
+      const name = arg.slice(7).trim();
+      if (!this.macroStore.remove(name)) {
+        console.log(`${C.error}宏 "${name}" 不存在${C.reset}`);
+        return;
+      }
+      console.log(`✓ 宏 "${name}" 已删除`);
+      return;
+    }
+
+    console.log(`${C.error}用法: /macro [define|run|list|remove] <name> [commands]${C.reset}`);
   }
 
   /** /token 命令：token 用量分析 */
