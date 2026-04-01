@@ -327,7 +327,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -549,6 +549,7 @@ export class REPL {
             `    /lint       代码质量检查（/lint <file|dir>）`,
             `    /diffstat   Git diff 可视化统计（/diffstat [ref]）`,
             `    /envcheck   环境健康检查`,
+            `    /base64     Base64 编解码（/base64 encode|decode <text>）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -848,6 +849,11 @@ export class REPL {
       case '/envcheck':
         this.handleEnvcheck();
         break;
+      case '/base64': {
+        const arg = cmd.slice('/base64'.length).trim();
+        this.handleBase64(arg);
+        break;
+      }
       case '/quit':
         this.shutdown();
         rl.close();
@@ -3914,6 +3920,78 @@ export class REPL {
       console.log(`  ${color}${icon}${C.reset} ${r.name.padEnd(maxNameLen + 2)} ${r.message}`);
     }
     console.log('');
+  }
+
+  /** /base64 命令：Base64 编解码 */
+  private handleBase64(arg: string): void {
+    if (!arg) {
+      console.log(`${C.dim}用法:${C.reset}`);
+      console.log(`  /base64 encode <text>      编码文本`);
+      console.log(`  /base64 decode <encoded>   解码 Base64`);
+      console.log(`  /base64 file <path>        编码文件内容`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const subCmd = parts[0];
+    const rest = parts.slice(1).join(' ');
+
+    switch (subCmd) {
+      case 'encode': {
+        if (!rest) {
+          console.log(`${C.error}用法: /base64 encode <text>${C.reset}`);
+          return;
+        }
+        const encoded = Buffer.from(rest, 'utf-8').toString('base64');
+        console.log(`\n  ${encoded}\n`);
+        break;
+      }
+      case 'decode': {
+        if (!rest) {
+          console.log(`${C.error}用法: /base64 decode <encoded>${C.reset}`);
+          return;
+        }
+        try {
+          const cleaned = rest.replace(/\s/g, '');
+          const decoded = Buffer.from(cleaned, 'base64').toString('utf-8');
+          console.log(`\n  ${decoded}\n`);
+        } catch {
+          console.log(`${C.error}无效 Base64${C.reset}`);
+        }
+        break;
+      }
+      case 'file': {
+        const filePath = rest ? (path.isAbsolute(rest) ? rest : path.resolve(this.config.cwd, rest)) : '';
+        if (!filePath || !fs.existsSync(filePath)) {
+          console.log(`${C.error}文件不存在: ${rest || '(空)'}${C.reset}`);
+          return;
+        }
+        try {
+          const content = fs.readFileSync(filePath);
+          const encoded = content.toString('base64');
+          const preview = encoded.length > 200 ? encoded.slice(0, 200) + '...' : encoded;
+          console.log(`\n  ${C.dim}${path.basename(filePath)} (${content.length} bytes → ${encoded.length} chars):${C.reset}`);
+          console.log(`  ${preview}\n`);
+        } catch {
+          console.log(`${C.error}读取文件失败${C.reset}`);
+        }
+        break;
+      }
+      default:
+        // 自动检测：如果看起来像 base64 就解码，否则编码
+        if (/^[A-Za-z0-9+/]+=*$/.test(arg.replace(/\s/g, '')) && arg.length > 3) {
+          try {
+            const decoded = Buffer.from(arg.replace(/\s/g, ''), 'base64').toString('utf-8');
+            console.log(`\n  ${C.dim}(自动解码)${C.reset} ${decoded}\n`);
+          } catch {
+            const encoded = Buffer.from(arg, 'utf-8').toString('base64');
+            console.log(`\n  ${C.dim}(自动编码)${C.reset} ${encoded}\n`);
+          }
+        } else {
+          const encoded = Buffer.from(arg, 'utf-8').toString('base64');
+          console.log(`\n  ${C.dim}(自动编码)${C.reset} ${encoded}\n`);
+        }
+    }
   }
 
   /** /token 命令：token 用量分析 */
