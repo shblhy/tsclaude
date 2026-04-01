@@ -77,6 +77,7 @@ export class QueryEngine {
       this.messages.push({ role: 'assistant', content: rawContent });
 
       // 执行所有工具，收集结果
+      // 并发优化：concurrencySafe 且无需权限的工具并行执行
       const toolResults: Array<{
         type: 'tool_result';
         tool_use_id: string;
@@ -84,7 +85,42 @@ export class QueryEngine {
         is_error: boolean;
       }> = [];
 
+      // 分类：可并发 vs 需顺序执行
+      const concurrent: typeof toolCalls = [];
+      const sequential: typeof toolCalls = [];
+
       for (const call of toolCalls) {
+        const tool = this.toolRegistry.get(call.name!);
+        if (tool && tool.isConcurrencySafe() && tool.isReadOnly()) {
+          concurrent.push(call);
+        } else {
+          sequential.push(call);
+        }
+      }
+
+      // 并发执行只读且并发安全的工具
+      if (concurrent.length > 1) {
+        const promises = concurrent.map(async (call) => {
+          const tool = this.toolRegistry.get(call.name!)!;
+          const result = await Promise.resolve(tool.execute(call.input ?? {}) as any);
+          return { call, result };
+        });
+        const results = await Promise.all(promises);
+        for (const { call, result } of results) {
+          toolResults.push({
+            type:        'tool_result',
+            tool_use_id: call.id!,
+            content:     result.content,
+            is_error:    result.isError,
+          });
+        }
+      } else {
+        // 单个并发工具也走顺序流程（保留 yield 通知）
+        sequential.unshift(...concurrent);
+      }
+
+      // 顺序执行需要权限或非并发安全的工具
+      for (const call of sequential) {
         const result = yield* this.executeOneTool(call.id!, call.name!, call.input ?? {});
         let content = result.content;
         // 错误上下文增强：告诉模型可以自动修正
