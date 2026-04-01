@@ -266,7 +266,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -472,6 +472,7 @@ export class REPL {
             `    /theme       切换配色主题（list 查看可用主题）`,
             `    /watch       文件变化监视（list/stop）`,
             `    /blame       Git blame（/blame <file> [line-range]）`,
+            `    /freq        文件词频分析（/freq <file> [top=20]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -691,6 +692,11 @@ export class REPL {
       case '/blame': {
         const arg = cmd.slice('/blame'.length).trim();
         this.handleBlame(arg);
+        break;
+      }
+      case '/freq': {
+        const arg = cmd.slice('/freq'.length).trim();
+        this.handleFreq(arg);
         break;
       }
       case '/quit':
@@ -2552,6 +2558,72 @@ export class REPL {
       } else {
         console.log(`${C.error}git blame 失败: ${err.message?.split('\n')[0]}${C.reset}`);
       }
+    }
+  }
+
+  /** 代码停用词集 */
+  private static readonly FREQ_STOP_WORDS = new Set([
+    'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+    'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as',
+    'if', 'else', 'then', 'do', 'it', 'this', 'that', 'and', 'or', 'not',
+    'const', 'let', 'var', 'function', 'return', 'import', 'export',
+    'class', 'new', 'true', 'false', 'null', 'undefined', 'void',
+    'typeof', 'instanceof', 'async', 'await', 'try', 'catch', 'throw',
+    'interface', 'type', 'enum', 'extends', 'implements', 'public', 'private',
+    'static', 'readonly', 'super', 'switch', 'case', 'break', 'continue',
+    'while', 'for', 'default', 'string', 'number', 'boolean', 'any',
+  ]);
+
+  /** /freq 命令：文件词频分析 */
+  private handleFreq(arg: string): void {
+    if (!arg) {
+      console.log(`${C.error}用法: /freq <file> [top=20]${C.reset}`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const filePath = parts[0].startsWith('~')
+      ? path.join(os.homedir(), parts[0].slice(1))
+      : path.resolve(parts[0]);
+    const topN = parts[1] ? parseInt(parts[1], 10) || 20 : 20;
+
+    if (!fs.existsSync(filePath)) {
+      console.log(`${C.error}文件不存在: ${filePath}${C.reset}`);
+      return;
+    }
+
+    try {
+      const content = fs.readFileSync(filePath, 'utf-8');
+      const words = content.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+      const freq = new Map<string, number>();
+
+      for (const w of words) {
+        const lower = w.toLowerCase();
+        if (lower.length < 2) continue;
+        if ((this.constructor as typeof Repl).FREQ_STOP_WORDS.has(lower)) continue;
+        freq.set(lower, (freq.get(lower) || 0) + 1);
+      }
+
+      const sorted = [...freq.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, topN);
+
+      if (sorted.length === 0) {
+        console.log(`${C.dim}无有效标识符${C.reset}`);
+        return;
+      }
+
+      const maxCount = sorted[0][1];
+      const short = filePath.split('/').slice(-2).join('/');
+      console.log(`${C.dim}词频分析: ${short}（Top ${sorted.length}）${C.reset}`);
+
+      for (const [word, count] of sorted) {
+        const barLen = Math.max(1, Math.round((count / maxCount) * 20));
+        const bar = '█'.repeat(barLen);
+        console.log(`  ${word.padEnd(24)} ${String(count).padStart(4)} ${C.toolRo}${bar}${C.reset}`);
+      }
+    } catch (err: any) {
+      console.log(`${C.error}读取文件失败: ${err.message}${C.reset}`);
     }
   }
 
