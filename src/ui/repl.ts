@@ -187,7 +187,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -379,6 +379,7 @@ export class REPL {
             `    /template    提示词模板（save/use/list/remove）`,
             `    /cd          切换工作目录（/cd <path>，/cd - 返回上次）`,
             `    /copy        复制上次回复到剪贴板（/copy code 仅代码块）`,
+            `    /stats       代码统计（文件数、行数、语言分布）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -547,6 +548,9 @@ export class REPL {
         this.handleCopy(arg);
         break;
       }
+      case '/stats':
+        this.handleStats();
+        break;
       case '/quit':
         this.shutdown();
         rl.close();
@@ -1703,6 +1707,73 @@ export class REPL {
     } catch (e: any) {
       console.log(`${C.error}复制失败: ${e.message}${C.reset}`);
     }
+  }
+
+  /** /stats 命令：代码统计 */
+  private handleStats(): void {
+    const EXT_LANG: Record<string, string> = {
+      '.ts': 'TypeScript', '.tsx': 'TypeScript (JSX)',
+      '.js': 'JavaScript', '.jsx': 'JavaScript (JSX)',
+      '.py': 'Python', '.go': 'Go', '.rs': 'Rust',
+      '.java': 'Java', '.c': 'C', '.cpp': 'C++', '.h': 'C/C++ Header',
+      '.css': 'CSS', '.html': 'HTML', '.json': 'JSON',
+      '.md': 'Markdown', '.yaml': 'YAML', '.yml': 'YAML',
+      '.sh': 'Shell', '.sql': 'SQL', '.xml': 'XML',
+    };
+    const IGNORE = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', '.tsclaude', 'venv', '.venv']);
+
+    const groups = new Map<string, { count: number; lines: number }>();
+    let totalFiles = 0;
+    let totalLines = 0;
+
+    const walk = (dir: string, depth: number) => {
+      if (depth > 8) return;
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') && entry.isDirectory()) continue;
+        if (IGNORE.has(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { walk(full, depth + 1); continue; }
+        if (!entry.isFile()) continue;
+        const ext = path.extname(entry.name);
+        if (!ext) continue;
+        try {
+          const lines = fs.readFileSync(full, 'utf-8').split('\n').length;
+          const g = groups.get(ext) ?? { count: 0, lines: 0 };
+          g.count++;
+          g.lines += lines;
+          groups.set(ext, g);
+          totalFiles++;
+          totalLines += lines;
+        } catch { /* skip */ }
+      }
+    };
+
+    walk(this.config.cwd, 0);
+
+    if (totalFiles === 0) {
+      console.log(`${C.dim}当前目录无源文件${C.reset}`);
+      return;
+    }
+
+    // 按行数排序
+    const sorted = [...groups.entries()].sort((a, b) => b[1].lines - a[1].lines);
+
+    console.log(`${C.dim}代码统计: ${this.config.cwd}${C.reset}`);
+    console.log('');
+    console.log(`  ${'语言'.padEnd(20)} ${'文件'.padStart(6)} ${'行数'.padStart(8)} ${'占比'.padStart(6)}`);
+    console.log(`  ${'─'.repeat(20)} ${'─'.repeat(6)} ${'─'.repeat(8)} ${'─'.repeat(6)}`);
+
+    for (const [ext, { count, lines }] of sorted) {
+      const lang = EXT_LANG[ext] ?? ext.slice(1).toUpperCase();
+      const pct = ((lines / totalLines) * 100).toFixed(1);
+      const bar = '█'.repeat(Math.min(Math.ceil(lines / totalLines * 20), 20));
+      console.log(`  ${lang.padEnd(20)} ${String(count).padStart(6)} ${String(lines).padStart(8)} ${pct.padStart(5)}% ${C.warn}${bar}${C.reset}`);
+    }
+
+    console.log(`  ${'─'.repeat(20)} ${'─'.repeat(6)} ${'─'.repeat(8)} ${'─'.repeat(6)}`);
+    console.log(`  ${'总计'.padEnd(20)} ${String(totalFiles).padStart(6)} ${String(totalLines).padStart(8)}`);
   }
 
   /** /token 命令：token 用量分析 */
