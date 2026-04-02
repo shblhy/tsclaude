@@ -42,6 +42,7 @@ program
   .option('--top-p <n>',         'API top_p 参数（0-1）')
   .option('--verbose',            '调试模式：显示 API 和工具调用详情')
   .option('--allowed-tools <tools>', '允许自动执行的工具列表（逗号分隔），如 Bash,Write,Edit')
+  .option('--disallowed-tools <tools>', '禁用的工具列表（逗号分隔），始终拒绝执行')
   .option('--dangerously-skip-permissions', '跳过所有权限检查（危险！仅用于可信环境）')
   .parse();
 
@@ -61,6 +62,7 @@ const opts = program.opts<{
   topP?: string;
   verbose?:  boolean;
   allowedTools?: string;
+  disallowedTools?: string;
   dangerouslySkipPermissions?: boolean;
 }>();
 
@@ -107,6 +109,10 @@ async function main() {
   if (opts.allowedTools) {
     const { parseAllowedTools } = await import('./tools/permissions.js');
     config.allowedTools = parseAllowedTools(opts.allowedTools);
+  }
+  if (opts.disallowedTools) {
+    const { parseAllowedTools } = await import('./tools/permissions.js');
+    config.disallowedTools = parseAllowedTools(opts.disallowedTools);
   }
   if (opts.temperature) {
     const t = parseFloat(opts.temperature);

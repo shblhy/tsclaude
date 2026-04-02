@@ -36,6 +36,8 @@ export interface Config {
   topP?: number;
   /** CLI --allowedTools 指定的工具列表，这些工具自动允许不询问 */
   allowedTools?: string[];
+  /** CLI --disallowedTools 指定的工具黑名单，这些工具始终拒绝 */
+  disallowedTools?: string[];
 }
 
 export function loadConfig(): Config {

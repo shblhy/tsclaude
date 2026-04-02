@@ -25,14 +25,24 @@ export class PermissionChecker {
   private sessionAllowed = new Set<string>();
   private rules: PermissionRules;
   private allowedTools: Set<string>;
+  private disallowedTools: Set<string>;
 
   constructor(private config: Config) {
     const settingsPath = path.join(process.env['HOME'] || '/tmp', '.tsclaude', 'settings.json');
     this.rules = loadPermissionRules(settingsPath);
     this.allowedTools = new Set(config.allowedTools ?? []);
+    this.disallowedTools = new Set(config.disallowedTools ?? []);
   }
 
   check(tool: Tool, input: Record<string, unknown>): PermCheckResult {
+    // --disallowedTools 黑名单：最高优先级，始终拒绝（即使是只读工具）
+    if (this.disallowedTools.has(tool.name)) {
+      return {
+        needAsk: true,
+        description: `工具 ${tool.name} 已被禁用（--disallowedTools）`,
+      };
+    }
+
     // 只读工具：始终允许（对应 isReadOnly() 短路优化）
     if (tool.isReadOnly()) {
       return { needAsk: false, description: '' };
