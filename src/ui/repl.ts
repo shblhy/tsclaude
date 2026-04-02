@@ -422,6 +422,12 @@ export class REPL {
             const decision = await this.askPermission(chunk, rl);
             this.engine.resolvePermission(chunk.id, decision);
             process.stdout.write(C.assist);
+          } else if (chunk instanceof AskUserRequest) {
+            spinner.stop();
+            process.stdout.write(C.reset);
+            const answer = await this.handleAskUserQuestion(chunk, rl);
+            this.engine.resolveAskUser(chunk.id, answer);
+            process.stdout.write(C.assist);
           } else if (chunk instanceof UsageInfo) {
             turnInputTokens  += chunk.inputTokens;
             turnOutputTokens += chunk.outputTokens;
@@ -5160,6 +5166,34 @@ export class REPL {
       if (answer === 'n') return 'deny';
       console.log('  请输入 y / s / n');
     }
+  }
+
+  /** 处理 AskUser 工具的用户提问 */
+  private async handleAskUserQuestion(
+    req: AskUserRequest,
+    rl: readline.Interface,
+  ): Promise<string> {
+    console.log(`\n${C.assist}?  ${req.question}${C.reset}`);
+    if (req.options && req.options.length > 0) {
+      for (let i = 0; i < req.options.length; i++) {
+        console.log(`  ${C.dim}${i + 1})${C.reset} ${req.options[i].label}`);
+      }
+      console.log(`  ${C.dim}输入数字选择，或直接输入自定义回答${C.reset}`);
+    }
+    const answer = (await question(rl, `${C.dim}  回答: ${C.reset}`)).trim();
+
+    // 解析回答
+    if (req.options && req.options.length > 0) {
+      const num = parseInt(answer, 10);
+      if (!isNaN(num) && num >= 1 && num <= req.options.length) {
+        return req.options[num - 1].value;
+      }
+      const lower = answer.toLowerCase();
+      for (const opt of req.options) {
+        if (opt.label.toLowerCase() === lower) return opt.value;
+      }
+    }
+    return answer;
   }
 }
 
