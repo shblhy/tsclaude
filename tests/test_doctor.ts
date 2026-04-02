@@ -9,7 +9,7 @@
 import { mkdtempSync, rmSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { runDiagnostic, type DiagnosticResult, type CheckResult } from '../src/services/doctor.js';
+import { runDiagnostic, formatDiagnostic, type DiagnosticResult, type CheckResult } from '../src/services/doctor.js';
 
 const tmpDir = mkdtempSync(join(tmpdir(), 'tsclaude-doctor-test-'));
 
@@ -223,7 +223,6 @@ function test(name: string, ok: boolean, detail?: string) {
 // Test 15: formatDiagnostic 输出格式
 // ============================================================
 {
-  const { formatDiagnostic } = await import('../src/services/doctor.js');
   const dir = join(tmpDir, 'format');
   mkdirSync(dir, { recursive: true });
   const result = runDiagnostic(dir);

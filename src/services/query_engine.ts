@@ -488,6 +488,15 @@ export class QueryEngine {
     this.messages = [...messages];
   }
 
+  /** 保存部分响应（用户取消流式响应时调用） */
+  savePartialResponse(partialText: string): void {
+    if (!partialText.trim()) return;
+    this.messages.push({
+      role: 'assistant',
+      content: partialText + '\n\n[响应被用户中断]',
+    });
+  }
+
   /** 获取当前模型 */
   getModel(): string {
     return this.config.model;

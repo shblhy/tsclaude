@@ -35,6 +35,7 @@ import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
 import { MemoryStore } from '../infra/memory_store.js';
 import { initProject } from '../infra/init.js';
+import { runDiagnostic, formatDiagnostic } from '../services/doctor.js';
 import { analyzeContextUsage } from '../services/context_usage.js';
 import { ConversationFork } from '../services/conversation_fork.js';
 
@@ -338,7 +339,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/init', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -415,10 +416,14 @@ export class REPL {
       let turnInputTokens = 0;
       let turnOutputTokens = 0;
       const turnToolCalls: string[] = [];
+      let partialText = '';
       try {
         for await (const chunk of this.engine.submit(input)) {
           // 检查是否被取消
-          if (this.streamAbort?.signal.aborted) break;
+          if (this.streamAbort?.signal.aborted) {
+            this.engine.savePartialResponse(partialText);
+            break;
+          }
           if (chunk instanceof PermissionRequest) {
             spinner.stop();
             // 暂停流，弹权限对话框，再恢复（对应 PermissionDialog 组件）
@@ -459,6 +464,7 @@ export class REPL {
             process.stdout.write(C.assist);
           } else {
             spinner.stop();
+            partialText += chunk;
             process.stdout.write(chunk);
           }
         }
@@ -936,6 +942,9 @@ export class REPL {
       }
       case '/init':
         this.handleInit();
+        break;
+      case '/doctor':
+        this.handleDoctor();
         break;
       case '/quit':
         this.shutdown();
@@ -4891,6 +4900,12 @@ export class REPL {
     if (result.createdFiles.length === 0) {
       console.log(`${C.dim}项目已经初始化过了${C.reset}`);
     }
+  }
+
+  /** /doctor 命令：安装诊断 */
+  private handleDoctor(): void {
+    const result = runDiagnostic(this.config.cwd);
+    console.log(formatDiagnostic(result));
   }
 
   /** /token 命令：token 用量分析 */
