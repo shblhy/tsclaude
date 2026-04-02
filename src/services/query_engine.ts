@@ -133,6 +133,9 @@ export class QueryEngine {
     this.toolRegistry = new ToolRegistry(config);
     this.permChecker  = new PermissionChecker(config);
     this.hooksEngine  = new HooksEngine(config.hooks ?? {});
+    // 从配置初始化 API 参数
+    if (config.temperature !== undefined) this._temperature = config.temperature;
+    if (config.topP !== undefined) this._topP = config.topP;
   }
 
   /** 输出调试信息到 stderr（仅 verbose 模式） */

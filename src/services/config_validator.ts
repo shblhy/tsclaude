@@ -31,6 +31,8 @@ const REQUIRED_FIELDS: Record<string, string> = {
 
 const OPTIONAL_FIELDS: Record<string, string> = {
   baseUrl: 'string',
+  temperature: 'number',
+  topP: 'number',
 };
 
 const VALID_PERMISSION_MODES = ['default', 'plan', 'bypassPermissions'];
@@ -96,6 +98,16 @@ export class ConfigValidator {
     if (typeof obj.autoCompactThreshold === 'number') {
       if (obj.autoCompactThreshold < 0) {
         errors.push('autoCompactThreshold 必须 >= 0（0 表示禁用）');
+      }
+    }
+    if (typeof obj.temperature === 'number') {
+      if (obj.temperature < 0 || obj.temperature > 1) {
+        errors.push('temperature 必须在 0-1 范围内');
+      }
+    }
+    if (typeof obj.topP === 'number') {
+      if (obj.topP < 0 || obj.topP > 1) {
+        errors.push('topP 必须在 0-1 范围内');
       }
     }
 
