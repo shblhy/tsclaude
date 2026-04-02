@@ -36,8 +36,10 @@ import { ConfigStore } from '../infra/config_store.js';
 import { MemoryStore } from '../infra/memory_store.js';
 import { initProject } from '../infra/init.js';
 import { runDiagnostic, formatDiagnostic } from '../services/doctor.js';
+import { CostTracker } from '../services/cost_tracker.js';
 import { analyzeContextUsage } from '../services/context_usage.js';
 import { ConversationFork } from '../services/conversation_fork.js';
+import { StreamSpeedTracker } from '../services/stream_speed.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -216,6 +218,7 @@ export class REPL {
   private configStore: ConfigStore;
   private memoryStore: MemoryStore;
   private forkManager: ConversationFork;
+  private speedTracker: StreamSpeedTracker;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
 
@@ -224,6 +227,7 @@ export class REPL {
   private prevDir: string = '';
   private totalCacheReadTokens = 0;
   private apiCallCount = 0;
+  private costTracker = new CostTracker();
   private totalResponseMs   = 0;
   private turnCount         = 0;
   private streaming         = false;
@@ -247,6 +251,7 @@ export class REPL {
     this.configStore = new ConfigStore();
     this.memoryStore = new MemoryStore(path.join(histDir, 'memory'));
     this.forkManager = new ConversationFork();
+    this.speedTracker = new StreamSpeedTracker();
   }
 
   /** 连接配置的 MCP servers，注册工具到 ToolRegistry */
@@ -298,6 +303,10 @@ export class REPL {
     // 清理文件监视器
     for (const [, entry] of this.fileWatchers) entry.watcher.close();
     this.fileWatchers.clear();
+    // 显示会话费用摘要
+    if (this.costTracker.getApiCallCount() > 0) {
+      console.log(`\n${C.dim}${this.costTracker.formatCost()}${C.reset}`);
+    }
     console.log('\n再见！');
     // 保存当前会话
     try {
@@ -417,6 +426,7 @@ export class REPL {
       let turnOutputTokens = 0;
       const turnToolCalls: string[] = [];
       let partialText = '';
+      this.speedTracker.start();
       try {
         for await (const chunk of this.engine.submit(input)) {
           // 检查是否被取消
@@ -444,6 +454,12 @@ export class REPL {
             this.totalOutputTokens += chunk.outputTokens;
             this.totalCacheReadTokens += chunk.cacheReadTokens;
             this.apiCallCount++;
+            this.costTracker.addUsage(this.engine.getModel(), {
+              inputTokens: chunk.inputTokens,
+              outputTokens: chunk.outputTokens,
+              cacheReadTokens: chunk.cacheReadTokens,
+              cacheCreationTokens: chunk.cacheCreationTokens,
+            });
           } else if (chunk instanceof ToolCallInfo) {
             spinner.stop();
             process.stdout.write(C.reset);
@@ -465,6 +481,7 @@ export class REPL {
           } else {
             spinner.stop();
             partialText += chunk;
+            this.speedTracker.addChars(chunk.length);
             process.stdout.write(chunk);
           }
         }
@@ -483,8 +500,9 @@ export class REPL {
           const turnTotal = turnInputTokens + turnOutputTokens;
           const cumTotal = this.totalInputTokens + this.totalOutputTokens;
           const timeStr = turnMs < 1000 ? `${turnMs}ms` : `${(turnMs / 1000).toFixed(1)}s`;
+          const speedStr = this.speedTracker.formatSpeed();
           process.stdout.write(
-            `${C.dim}tokens: +${turnTotal.toLocaleString()} (${turnInputTokens} in / ${turnOutputTokens} out) | 累计 ${cumTotal.toLocaleString()} | ${timeStr}${C.reset}\n`,
+            `${C.dim}tokens: +${turnTotal.toLocaleString()} (${turnInputTokens} in / ${turnOutputTokens} out) | 累计 ${cumTotal.toLocaleString()} | ${timeStr}${speedStr ? ` | ${speedStr}` : ''}${C.reset}\n`,
           );
         }
         process.stdout.write('\n');
@@ -1222,6 +1240,16 @@ export class REPL {
     lines.push(
       `  预估总计: $${totalCost.toFixed(4)}`,
       `  耗时:    ${totalSec}s 总计，${avgMs}ms 平均/轮`,
+    );
+    // 多模型时显示按模型分类的费用
+    const modelUsage = this.costTracker.getModelUsage();
+    if (Object.keys(modelUsage).length > 1) {
+      lines.push(`  ${C.dim}按模型:${C.reset}`);
+      for (const [m, u] of Object.entries(modelUsage)) {
+        lines.push(`    ${m}: ${u.inputTokens.toLocaleString()} in / ${u.outputTokens.toLocaleString()} out ($${u.costUSD.toFixed(4)})`);
+      }
+    }
+    lines.push(
       `${C.dim}（基于 ${tier} 定价，实际费用以账单为准）${C.reset}`,
     );
     console.log(lines.join('\n'));
