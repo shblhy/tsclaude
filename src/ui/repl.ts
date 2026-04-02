@@ -42,6 +42,7 @@ import { ConversationFork } from '../services/conversation_fork.js';
 import { StreamSpeedTracker } from '../services/stream_speed.js';
 import { Notifier } from '../services/notifier.js';
 import { PreventSleep } from '../services/prevent_sleep.js';
+import { PermissionManager } from '../services/permission_manager.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -353,7 +354,7 @@ export class REPL {
         const commands = [
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
-          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
+          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp', '/permissions',
           '/doctor', '/init', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/notify', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
@@ -571,6 +572,7 @@ export class REPL {
             `    /alias       命令别名（add / list / remove）`,
             `    /pin         固定上下文（/pin <text> / list / clear）`,
             `    /tools       列出所有可用工具`,
+            `    /permissions 管理工具权限规则（/permissions [allow|deny|remove|mode|reset]）`,
             `    /mcp         MCP 服务器管理`,
             `    /doctor      诊断环境配置`,
             `    /init        初始化项目（创建 .tsclaude/settings.json 和 CLAUDE.md）`,
@@ -679,6 +681,11 @@ export class REPL {
       case '/tools':
         this.showTools();
         break;
+      case '/permissions': {
+        const arg = cmd.slice('/permissions'.length).trim();
+        this.handlePermissions(arg);
+        break;
+      }
       case '/export': {
         const arg = cmd.slice('/export'.length).trim();
         this.exportHistory(arg);
@@ -1322,6 +1329,82 @@ export class REPL {
       const tag = t.mcp ? `${C.dim}[MCP]${C.reset}` : t.readOnly ? `${C.toolRo}[只读]${C.reset}` : `${C.toolRw}[写]${C.reset}`;
       const nameColor = t.mcp ? C.dim : (t.readOnly ? C.toolRo : C.toolRw);
       console.log(`  ${tag} ${nameColor}${t.name}${C.reset}  ${C.dim}${t.description.slice(0, 60)}${C.reset}`);
+    }
+  }
+
+  /** /permissions 命令：管理工具权限规则 */
+  private handlePermissions(arg: string): void {
+    const settingsPath = path.join(os.homedir(), '.tsclaude', 'settings.json');
+    const mgr = new PermissionManager(settingsPath);
+
+    if (!arg) {
+      // 显示当前权限状态
+      console.log(`${C.dim}${mgr.formatSummary(this.config.permissionMode)}${C.reset}`);
+      console.log(`${C.dim}\n用法:${C.reset}`);
+      console.log(`${C.dim}  /permissions allow <规则>   添加允许规则${C.reset}`);
+      console.log(`${C.dim}  /permissions deny <规则>    添加拒绝规则${C.reset}`);
+      console.log(`${C.dim}  /permissions remove <规则>  删除规则${C.reset}`);
+      console.log(`${C.dim}  /permissions mode <模式>    切换权限模式${C.reset}`);
+      console.log(`${C.dim}  /permissions reset          清除所有规则${C.reset}`);
+      console.log(`${C.dim}\n规则格式: ToolName 或 ToolName(pattern)${C.reset}`);
+      console.log(`${C.dim}示例: Bash(git *), Read, Write(/etc/*)${C.reset}`);
+      return;
+    }
+
+    const parts = arg.split(/\s+/);
+    const subCmd = parts[0];
+    const value = parts.slice(1).join(' ');
+
+    switch (subCmd) {
+      case 'allow':
+      case 'deny': {
+        if (!value) {
+          console.log(`${C.error}用法: /permissions ${subCmd} <规则>${C.reset}`);
+          return;
+        }
+        const added = mgr.addRule(subCmd, value);
+        if (added) {
+          mgr.save();
+          console.log(`${C.dim}已添加 ${subCmd} 规则: ${value}${C.reset}`);
+        } else {
+          console.log(`${C.dim}规则已存在: ${value}${C.reset}`);
+        }
+        break;
+      }
+      case 'remove': {
+        if (!value) {
+          console.log(`${C.error}用法: /permissions remove <规则>${C.reset}`);
+          return;
+        }
+        const removed = mgr.removeRule(value);
+        if (removed) {
+          mgr.save();
+          console.log(`${C.dim}已删除规则: ${value}${C.reset}`);
+        } else {
+          console.log(`${C.error}未找到规则: ${value}${C.reset}`);
+        }
+        break;
+      }
+      case 'mode': {
+        const validModes = ['default', 'plan', 'bypassPermissions'];
+        if (!value || !validModes.includes(value)) {
+          console.log(`${C.dim}当前模式: ${this.config.permissionMode}${C.reset}`);
+          console.log(`${C.dim}可选: ${validModes.join(', ')}${C.reset}`);
+          return;
+        }
+        this.config.permissionMode = value as Config['permissionMode'];
+        console.log(`${C.dim}权限模式已切换为: ${value}${C.reset}`);
+        break;
+      }
+      case 'reset': {
+        mgr.reset();
+        mgr.save();
+        console.log(`${C.dim}所有权限规则已清除${C.reset}`);
+        break;
+      }
+      default:
+        console.log(`${C.error}未知子命令: ${subCmd}${C.reset}`);
+        console.log(`${C.dim}可用: allow, deny, remove, mode, reset${C.reset}`);
     }
   }
 
