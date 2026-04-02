@@ -617,7 +617,7 @@ export class REPL {
             `    /watch       文件变化监视（list/stop）`,
             `    /blame       Git blame（/blame <file> [line-range]）`,
             `    /freq        文件词频分析（/freq <file> [top=20]）`,
-            `    /summarize   AI 总结当前对话（/summarize [last N]）`,
+            `    /summarize   AI 总结当前对话（/summarize [last N] [--replace]）`,
             `    /tag         会话标签管理（/tag <name> / list / remove）`,
             `    /tree        目录树结构（/tree [path] [depth]）`,
             `    /chart       ASCII 数据图表（/chart bar|spark ...）`,
@@ -3445,42 +3445,44 @@ export class REPL {
       return;
     }
 
+    // 解析选项
+    const replace = arg.includes('--replace');
+    const cleanArg = arg.replace('--replace', '').trim();
+
     // 解析 last N
     let msgs = messages;
     let lastN = 0;
-    if (arg.startsWith('last')) {
-      const n = parseInt(arg.slice(4).trim(), 10) || 5;
+    if (cleanArg.startsWith('last')) {
+      const n = parseInt(cleanArg.slice(4).trim(), 10) || 5;
       lastN = n;
       msgs = messages.slice(-n * 2);
     }
 
-    // 构建摘要内容
-    const lines: string[] = [];
-    for (const msg of msgs) {
-      const text = this.extractMessageText(msg);
-      if (!text.trim()) continue;
-      const role = msg.role === 'user' ? '用户' : '助手';
-      const preview = text.length > 200 ? text.slice(0, 200) + '...' : text;
-      lines.push(`[${role}] ${preview}`);
-    }
-
-    if (lines.length === 0) {
-      console.log(`${C.dim}对话内容为空${C.reset}`);
-      return;
-    }
-
-    const summaryPrompt = `请用中文简明总结以下对话的要点（不超过5句话），直接给出总结，不要额外解释：\n\n${lines.join('\n\n')}`;
+    // 使用 SummarizeService 构建 prompt
+    const { SummarizeService } = await import('../services/summarize_service.js');
+    const summarizePrompt = SummarizeService.buildSummarizePrompt(msgs);
 
     console.log(`${C.dim}正在生成${lastN ? `最近 ${lastN} 轮` : '全部'}对话摘要...${C.reset}`);
 
     try {
+      let summaryText = '';
       process.stdout.write(C.assist);
-      for await (const chunk of this.engine.submit(summaryPrompt)) {
+      for await (const chunk of this.engine.submit(summarizePrompt)) {
         if (typeof chunk === 'string') {
           process.stdout.write(chunk);
+          summaryText += chunk;
         }
       }
       process.stdout.write(C.reset + '\n');
+
+      // --replace: 用摘要替换对话历史
+      if (replace && summaryText.trim()) {
+        const savings = SummarizeService.estimateTokenSavings(messages, summaryText);
+        const summaryMessages = SummarizeService.createSummaryMessages(summaryText);
+        this.engine.restoreMessages(summaryMessages);
+        console.log(`${C.dim}${SummarizeService.formatSavingsReport(savings)}${C.reset}`);
+        console.log(`${C.dim}对话历史已替换为摘要（${messages.length} → ${summaryMessages.length} 条消息）${C.reset}`);
+      }
     } catch (err: any) {
       console.log(`${C.error}总结失败: ${err.message}${C.reset}`);
     }
