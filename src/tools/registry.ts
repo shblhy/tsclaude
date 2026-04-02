@@ -16,6 +16,7 @@ import { NotebookEditTool } from './notebook_edit_tool.js';
 import { WebFetchTool } from './web_fetch_tool.js';
 import { ListFilesTool } from './listfiles_tool.js';
 import { EnvTool } from './env_tool.js';
+import { AskUserTool } from './askuser_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -28,6 +29,7 @@ export class ToolRegistry {
     this.register(new WebFetchTool());
     this.register(new ListFilesTool());
     this.register(new EnvTool());
+    this.register(new AskUserTool());
 
     // 写操作工具：noTools 模式下不注册
     if (!config.noTools) {

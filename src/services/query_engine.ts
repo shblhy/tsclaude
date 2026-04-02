@@ -378,6 +378,11 @@ export class QueryEngine {
     return this.messages;
   }
 
+  /** 获取系统提示词（供上下文分析使用） */
+  getSystemPrompt(): string {
+    return this.buildSystemPrompt();
+  }
+
   /** 添加上下文信息到对话（作为 user 消息） */
   addContext(text: string): void {
     this.messages.push({ role: 'user', content: `[上下文信息]\n${text}` });

@@ -34,6 +34,7 @@ import { MacroStore } from './macro_store.js';
 import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
 import { MemoryStore } from '../infra/memory_store.js';
+import { analyzeContextUsage } from '../services/context_usage.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -333,7 +334,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -569,6 +570,7 @@ export class REPL {
             `    /portcheck  端口占用检测（/portcheck 3000,8080）`,
             `    /httptest   HTTP 请求测试（/httptest [method] url）`,
             `    /think      扩展思考模式（/think [off|budget]）`,
+            `    /context-usage  上下文窗口使用分析`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -608,6 +610,9 @@ export class REPL {
       }
       case '/cost':
         this.showCost();
+        break;
+      case '/context-usage':
+        this.showContextUsage();
         break;
       case '/status':
         this.showStatus();
@@ -1052,6 +1057,54 @@ export class REPL {
     const clampedBudget = Math.min(Math.max(budget, 1024), 128000);
     this.engine.setThinking({ type: 'enabled', budget_tokens: clampedBudget });
     console.log(`${C.dim}扩展思考已开启（budget: ${clampedBudget.toLocaleString()} tokens）${C.reset}`);
+  }
+
+  /** /context-usage 命令：上下文窗口使用分析 */
+  private showContextUsage(): void {
+    const systemPrompt = this.engine.getSystemPrompt();
+    const messages = this.engine.getMessages();
+    const report = analyzeContextUsage(systemPrompt, messages);
+
+    const bar = (pct: number, width: number = 30): string => {
+      const filled = Math.round((pct / 100) * width);
+      return '█'.repeat(filled) + '░'.repeat(width - filled);
+    };
+
+    const lines = [
+      `${C.dim}─── 上下文窗口使用分析 ───${C.reset}`,
+      `  总估算: ~${report.totalTokens.toLocaleString()} tokens`,
+      ``,
+      `  系统提示: ${report.systemTokens.toLocaleString()} tokens (${report.systemPct}%)`,
+      `  ${C.dim}${bar(report.systemPct)}${C.reset}`,
+      `  对话消息: ${report.messageTokens.toLocaleString()} tokens (${report.messagePct}%)`,
+      `  ${C.dim}${bar(report.messagePct)}${C.reset}`,
+    ];
+
+    if (report.toolResultTokens > 0) {
+      const toolPct = Math.round((report.toolResultTokens / report.totalTokens) * 100);
+      lines.push(
+        `  └ 工具结果: ${report.toolResultTokens.toLocaleString()} tokens (${toolPct}%)`,
+      );
+    }
+
+    lines.push(
+      ``,
+      `  消息条数: ${report.messageCount}`,
+    );
+
+    // 显示最近 5 条消息的 token 分布
+    if (report.turnBreakdown.length > 0) {
+      lines.push(``, `  ${C.dim}最近消息:${C.reset}`);
+      const recent = report.turnBreakdown.slice(-5);
+      for (const turn of recent) {
+        const roleTag = turn.role === 'user' ? 'U' : 'A';
+        lines.push(
+          `    [${roleTag}] ${turn.tokens.toLocaleString()} tokens: ${C.dim}${turn.preview}${C.reset}`,
+        );
+      }
+    }
+
+    console.log(lines.join('\n'));
   }
 
   /** /cost 命令：显示 token 用量和预估费用 */
