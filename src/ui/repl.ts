@@ -43,6 +43,7 @@ import { StreamSpeedTracker } from '../services/stream_speed.js';
 import { Notifier } from '../services/notifier.js';
 import { PreventSleep } from '../services/prevent_sleep.js';
 import { PermissionManager } from '../services/permission_manager.js';
+import { ReviewDiffCollector, parseReviewTarget } from '../services/review_diff.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -354,7 +355,7 @@ export class REPL {
         const commands = [
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
-          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp', '/permissions',
+          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp', '/permissions', '/review',
           '/doctor', '/init', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/notify', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
@@ -417,6 +418,14 @@ export class REPL {
           }
           console.log(`${C.dim}♻ 重试: ${fullContent.slice(0, 60)}...${C.reset}`);
           input = fullContent; // 重新提交
+        } else if (input.trim().startsWith('/review')) {
+          // /review 特殊处理：收集 diff 并作为 prompt 提交给 AI
+          const reviewArg = input.trim().slice('/review'.length).trim();
+          const reviewInput = this.prepareReviewInput(reviewArg);
+          if (!reviewInput) {
+            continue;
+          }
+          input = reviewInput;
         } else {
           await this.handleCommand(input, rl);
           continue;
@@ -573,6 +582,7 @@ export class REPL {
             `    /pin         固定上下文（/pin <text> / list / clear）`,
             `    /tools       列出所有可用工具`,
             `    /permissions 管理工具权限规则（/permissions [allow|deny|remove|mode|reset]）`,
+            `    /review      AI 代码审查（/review [staged|all|HEAD~N]）`,
             `    /mcp         MCP 服务器管理`,
             `    /doctor      诊断环境配置`,
             `    /init        初始化项目（创建 .tsclaude/settings.json 和 CLAUDE.md）`,
@@ -1406,6 +1416,38 @@ export class REPL {
         console.log(`${C.error}未知子命令: ${subCmd}${C.reset}`);
         console.log(`${C.dim}可用: allow, deny, remove, mode, reset${C.reset}`);
     }
+  }
+
+  /** /review 命令：准备代码审查 prompt（返回 null 表示无需审查） */
+  private prepareReviewInput(arg: string): string | null {
+    const collector = new ReviewDiffCollector(this.config.cwd);
+    if (!collector.isGitRepo()) {
+      console.log(`${C.error}当前目录不是 git 仓库${C.reset}`);
+      return null;
+    }
+
+    const target = parseReviewTarget(arg);
+    const result = collector.collectDiff(target);
+
+    if (!result) {
+      console.log(`${C.error}无法获取 diff${C.reset}`);
+      return null;
+    }
+
+    if (result.filesChanged === 0 || !result.diff) {
+      console.log(`${C.dim}没有变更可审查${C.reset}`);
+      return null;
+    }
+
+    // 限制 diff 大小
+    const MAX_DIFF_CHARS = 50000;
+    if (result.diff.length > MAX_DIFF_CHARS) {
+      console.log(`${C.dim}Diff 过大（${result.diff.length} 字符），已截断至 ${MAX_DIFF_CHARS} 字符${C.reset}`);
+      result.diff = result.diff.slice(0, MAX_DIFF_CHARS) + '\n... (truncated)';
+    }
+
+    console.log(`${C.dim}正在审查 ${result.target}（${result.filesChanged} 个文件）...${C.reset}`);
+    return collector.formatReviewPrompt(result);
   }
 
   /** /sessions 命令：列出或加载历史会话 */
