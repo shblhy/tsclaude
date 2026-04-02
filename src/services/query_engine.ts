@@ -182,7 +182,7 @@ export class QueryEngine {
       const toolResults: Array<{
         type: 'tool_result';
         tool_use_id: string;
-        content: string;
+        content: string | any[];
         is_error: boolean;
       }> = [];
 
@@ -228,10 +228,12 @@ export class QueryEngine {
         if (result.isError) {
           content += '\n\n[系统提示: 工具执行出错，请分析错误原因并尝试修正后重试，或换用其他方式完成任务]';
         }
+        // 图片等多模态工具结果：使用 contentBlocks 代替纯文本
+        const contentBlocks = (result as any).contentBlocks;
         toolResults.push({
           type:        'tool_result',
           tool_use_id: call.id!,
-          content,
+          content:     contentBlocks ? contentBlocks : content,
           is_error:    result.isError,
         });
       }

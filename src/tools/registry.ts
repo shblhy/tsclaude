@@ -20,6 +20,7 @@ import { AskUserTool } from './askuser_tool.js';
 import { TodoWriteTool } from './todowrite_tool.js';
 import { SleepTool } from './sleep_tool.js';
 import { BatchTool } from './batch_tool.js';
+import { AgentTool } from './agent_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -35,6 +36,7 @@ export class ToolRegistry {
     this.register(new AskUserTool());
     this.register(new TodoWriteTool());
     this.register(new SleepTool());
+    this.register(new AgentTool());
     // BatchTool：并行工具执行，通过 lookupTool 回调查找子工具
     this.register(new BatchTool((name) => this.get(name)));
 
