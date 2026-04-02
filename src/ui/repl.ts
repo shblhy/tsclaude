@@ -40,6 +40,8 @@ import { CostTracker } from '../services/cost_tracker.js';
 import { analyzeContextUsage } from '../services/context_usage.js';
 import { ConversationFork } from '../services/conversation_fork.js';
 import { StreamSpeedTracker } from '../services/stream_speed.js';
+import { Notifier } from '../services/notifier.js';
+import { PreventSleep } from '../services/prevent_sleep.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -219,6 +221,8 @@ export class REPL {
   private memoryStore: MemoryStore;
   private forkManager: ConversationFork;
   private speedTracker: StreamSpeedTracker;
+  private notifier: Notifier;
+  private preventSleep: PreventSleep;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
 
@@ -252,6 +256,8 @@ export class REPL {
     this.memoryStore = new MemoryStore(path.join(histDir, 'memory'));
     this.forkManager = new ConversationFork();
     this.speedTracker = new StreamSpeedTracker();
+    this.notifier = new Notifier();
+    this.preventSleep = new PreventSleep();
   }
 
   /** 连接配置的 MCP servers，注册工具到 ToolRegistry */
@@ -348,7 +354,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/init', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/init', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/notify', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -425,8 +431,10 @@ export class REPL {
       let turnInputTokens = 0;
       let turnOutputTokens = 0;
       const turnToolCalls: string[] = [];
+      const toolStartTimes = new Map<string, number>();
       let partialText = '';
       this.speedTracker.start();
+      this.preventSleep.start();
       try {
         for await (const chunk of this.engine.submit(input)) {
           // 检查是否被取消
@@ -465,16 +473,22 @@ export class REPL {
             process.stdout.write(C.reset);
             if (chunk.phase === 'start') {
               turnToolCalls.push(chunk.toolName);
+              toolStartTimes.set(chunk.toolName, Date.now());
               const argSummary = this.summarizeArgs(chunk.toolName, chunk.args);
               const nameColor = READ_ONLY_TOOLS.has(chunk.toolName) ? C.toolRo : C.toolRw;
               process.stdout.write(`\n${nameColor}── ${chunk.toolName}${C.dim}(${argSummary})${C.reset}\n`);
             } else if (chunk.phase === 'end') {
+              const toolMs = toolStartTimes.has(chunk.toolName) ? Date.now() - toolStartTimes.get(chunk.toolName)! : 0;
+              toolStartTimes.delete(chunk.toolName);
+              const timeTag = toolMs > 0 ? ` ${C.dim}(${toolMs < 1000 ? `${toolMs}ms` : `${(toolMs / 1000).toFixed(1)}s`})${C.reset}` : '';
               const preview = (chunk.result || '').split('\n').slice(0, 3).join('\n');
               if (chunk.isError) {
-                process.stdout.write(`${C.error}${preview}${C.reset}\n`);
+                process.stdout.write(`${C.error}${preview}${C.reset}${timeTag}\n`);
               } else if (preview) {
                 const resultColor = READ_ONLY_TOOLS.has(chunk.toolName) ? C.dim : C.success;
-                process.stdout.write(`${resultColor}${preview}${C.reset}\n`);
+                process.stdout.write(`${resultColor}${preview}${C.reset}${timeTag}\n`);
+              } else if (timeTag) {
+                process.stdout.write(`${timeTag}\n`);
               }
             }
             process.stdout.write(C.assist);
@@ -491,6 +505,7 @@ export class REPL {
       } finally {
         this.streaming = false;
         this.streamAbort = null;
+        this.preventSleep.stop();
         const turnMs = Date.now() - turnStart;
         this.totalResponseMs += turnMs;
         this.turnCount++;
@@ -506,6 +521,8 @@ export class REPL {
           );
         }
         process.stdout.write('\n');
+        // 桌面通知：长时间操作完成时提醒用户
+        this.notifier.notify('响应完成', turnMs).catch(() => {});
         // 自动压缩：当输入 token 超过阈值时自动触发
         if (this.config.autoCompactThreshold > 0 && turnInputTokens >= this.config.autoCompactThreshold) {
           process.stdout.write(`${C.warn}⟳ 上下文接近容量上限（${turnInputTokens.toLocaleString()} tokens），自动压缩中...${C.reset}\n`);
@@ -608,6 +625,7 @@ export class REPL {
             `    /context-usage  上下文窗口使用分析`,
             `    /fork       对话分支（/fork [list|switch|remove] [id]）`,
             `    /cost        显示 token 用量和预估费用`,
+            `    /notify      桌面通知设置（on|off|threshold <ms>|method <auto|bell|osascript>）`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
             `    /quit        退出`,
@@ -829,6 +847,11 @@ export class REPL {
       case '/watch': {
         const arg = cmd.slice('/watch'.length).trim();
         this.handleWatch(arg);
+        break;
+      }
+      case '/notify': {
+        const arg = cmd.slice('/notify'.length).trim();
+        this.handleNotify(arg);
         break;
       }
       case '/blame': {
@@ -2886,6 +2909,80 @@ export class REPL {
     C = { ...THEMES[arg] };
     currentThemeName = arg;
     console.log(`✓ 已切换到主题 "${arg}"`);
+  }
+
+  /** /notify 命令：桌面通知设置 */
+  private handleNotify(arg: string): void {
+    if (!arg) {
+      const status = this.notifier.isEnabled() ? '开启' : '关闭';
+      const method = this.notifier.getMethod();
+      const threshold = this.notifier.getThreshold();
+      const history = this.notifier.getHistory();
+      console.log(`${C.dim}桌面通知设置：${C.reset}`);
+      console.log(`  状态: ${status}`);
+      console.log(`  方式: ${method}`);
+      console.log(`  阈值: ${(threshold / 1000).toFixed(0)}s`);
+      console.log(`  历史: ${history.length} 条通知`);
+      console.log(`${C.dim}用法: /notify on|off|threshold <ms>|method <auto|bell|osascript|iterm2>${C.reset}`);
+      return;
+    }
+
+    if (arg === 'on') {
+      this.notifier.setEnabled(true);
+      console.log('桌面通知已开启');
+      return;
+    }
+
+    if (arg === 'off') {
+      this.notifier.setEnabled(false);
+      console.log('桌面通知已关闭');
+      return;
+    }
+
+    if (arg.startsWith('threshold ')) {
+      const val = parseInt(arg.slice('threshold '.length).trim(), 10);
+      if (isNaN(val) || val < 0) {
+        console.log(`${C.error}无效阈值，请提供正整数（毫秒）${C.reset}`);
+        return;
+      }
+      this.notifier.setThreshold(val);
+      console.log(`通知阈值已设为 ${(val / 1000).toFixed(1)}s`);
+      return;
+    }
+
+    if (arg.startsWith('method ')) {
+      const method = arg.slice('method '.length).trim();
+      const valid = ['auto', 'bell', 'osascript', 'iterm2', 'disabled'];
+      if (!valid.includes(method)) {
+        console.log(`${C.error}无效方式，可选: ${valid.join(', ')}${C.reset}`);
+        return;
+      }
+      this.notifier.setMethod(method as any);
+      console.log(`通知方式已设为 ${method}`);
+      return;
+    }
+
+    if (arg === 'test') {
+      this.notifier.notify('通知测试', 999999).catch(() => {});
+      console.log('已发送测试通知');
+      return;
+    }
+
+    if (arg === 'history') {
+      const history = this.notifier.getHistory();
+      if (history.length === 0) {
+        console.log(`${C.dim}无通知历史${C.reset}`);
+        return;
+      }
+      for (const h of history) {
+        const time = new Date(h.timestamp).toLocaleTimeString('zh-CN');
+        const dur = (h.duration / 1000).toFixed(1);
+        console.log(`  ${C.dim}${time}${C.reset} ${h.message} (${dur}s)`);
+      }
+      return;
+    }
+
+    console.log(`${C.error}用法: /notify on|off|threshold <ms>|method <type>|test|history${C.reset}`);
   }
 
   /** /watch 命令：文件变化监视 */
