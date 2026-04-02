@@ -49,6 +49,7 @@ import { EffortManager, parseEffortLevel, EFFORT_LEVELS } from '../services/effo
 import { collectBugReportInfo, formatBugReport, buildGitHubIssueUrl } from '../services/bug_report.js';
 import { StreamingHighlighter } from './syntax_highlight.js';
 import { expandMentions } from '../services/mention_expander.js';
+import { filePathCompleter } from './file_completer.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -356,6 +357,11 @@ export class REPL {
       history: this.inputHistory.entries(),
       historySize: 500,
       completer: (line: string) => {
+        // @mention 文件路径补全
+        if (line.includes('@') && !line.startsWith('/')) {
+          const [completions, orig] = filePathCompleter(line, this.config.cwd);
+          if (completions.length > 0) return [completions, orig];
+        }
         if (!line.startsWith('/')) return [[], line];
         const commands = [
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
