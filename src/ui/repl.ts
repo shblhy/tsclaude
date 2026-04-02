@@ -36,6 +36,7 @@ import { ConfigStore } from '../infra/config_store.js';
 import { MemoryStore } from '../infra/memory_store.js';
 import { initProject } from '../infra/init.js';
 import { analyzeContextUsage } from '../services/context_usage.js';
+import { ConversationFork } from '../services/conversation_fork.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -213,6 +214,7 @@ export class REPL {
   private profileTurns: Array<{ duration: number; toolCalls: string[] }> = [];
   private configStore: ConfigStore;
   private memoryStore: MemoryStore;
+  private forkManager: ConversationFork;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
 
@@ -243,6 +245,7 @@ export class REPL {
     this.macroStore = new MacroStore();
     this.configStore = new ConfigStore();
     this.memoryStore = new MemoryStore(path.join(histDir, 'memory'));
+    this.forkManager = new ConversationFork();
   }
 
   /** 连接配置的 MCP servers，注册工具到 ToolRegistry */
@@ -335,7 +338,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -578,6 +581,7 @@ export class REPL {
             `    /httptest   HTTP 请求测试（/httptest [method] url）`,
             `    /think      扩展思考模式（/think [off|budget]）`,
             `    /context-usage  上下文窗口使用分析`,
+            `    /fork       对话分支（/fork [list|switch|remove] [id]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -621,6 +625,11 @@ export class REPL {
       case '/context-usage':
         this.showContextUsage();
         break;
+      case '/fork': {
+        const arg = cmd.slice('/fork'.length).trim();
+        this.handleFork(arg);
+        break;
+      }
       case '/status':
         this.showStatus();
         break;
@@ -1067,6 +1076,61 @@ export class REPL {
     const clampedBudget = Math.min(Math.max(budget, 1024), 128000);
     this.engine.setThinking({ type: 'enabled', budget_tokens: clampedBudget });
     console.log(`${C.dim}扩展思考已开启（budget: ${clampedBudget.toLocaleString()} tokens）${C.reset}`);
+  }
+
+  /** /fork 命令：对话分支管理 */
+  private handleFork(arg: string): void {
+    const parts = arg.split(/\s+/);
+    const sub = parts[0] || '';
+    const id = parts[1] || '';
+
+    if (sub === 'list' || sub === 'ls') {
+      const forks = this.forkManager.list();
+      if (forks.length === 0) {
+        console.log(`${C.dim}暂无分支。使用 /fork [label] 创建分支${C.reset}`);
+        return;
+      }
+      console.log(`${C.dim}─── 对话分支 ───${C.reset}`);
+      for (const f of forks) {
+        console.log(`  ${C.assist}${f.id}${C.reset} ${f.label} (${f.messageCount} 条, ${f.createdAt.split('T')[0]})`);
+        if (f.preview) console.log(`    ${C.dim}${f.preview}${C.reset}`);
+      }
+      return;
+    }
+
+    if (sub === 'switch' || sub === 'sw') {
+      if (!id) {
+        console.log(`${C.error}用法: /fork switch <id>${C.reset}`);
+        return;
+      }
+      // 保存当前对话为分支再切换
+      const messages = this.forkManager.switchTo(id);
+      if (!messages) {
+        console.log(`${C.error}分支 ${id} 不存在${C.reset}`);
+        return;
+      }
+      this.engine.restoreMessages(messages);
+      console.log(`${C.dim}已切换到分支 ${id}${C.reset}`);
+      return;
+    }
+
+    if (sub === 'remove' || sub === 'rm') {
+      if (!id) {
+        console.log(`${C.error}用法: /fork remove <id>${C.reset}`);
+        return;
+      }
+      if (this.forkManager.remove(id)) {
+        console.log(`${C.dim}分支 ${id} 已删除${C.reset}`);
+      } else {
+        console.log(`${C.error}分支 ${id} 不存在${C.reset}`);
+      }
+      return;
+    }
+
+    // 默认：创建新分支
+    const label = arg || `分支 ${new Date().toLocaleTimeString()}`;
+    const newId = this.forkManager.create(this.engine.getMessages(), label);
+    console.log(`${C.dim}已创建分支 ${newId}: ${label}${C.reset}`);
   }
 
   /** /context-usage 命令：上下文窗口使用分析 */
