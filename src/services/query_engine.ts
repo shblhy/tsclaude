@@ -17,6 +17,7 @@ import { PermissionChecker } from '../tools/permissions.js';
 import { PermissionRequest } from '../tools/base.js';
 import { buildClaudeMdPrompt } from './claudemd.js';
 import { collectEnvInfo } from './env_info.js';
+import { HooksEngine } from '../infra/hooks.js';
 
 /** token 用量信息 */
 export class UsageInfo {
@@ -89,6 +90,7 @@ export class QueryEngine {
   private apiClient:    APIClient;
   private toolRegistry: ToolRegistry;
   private permChecker:  PermissionChecker;
+  private hooksEngine:  HooksEngine;
   private messages:     MessageParam[] = [];
   /** 等待 UI 层填入的权限决策 */
   private pendingPerms = new Map<string, 'once' | 'session' | 'deny'>();
@@ -105,6 +107,7 @@ export class QueryEngine {
     this.apiClient    = new APIClient(apiKey, config.baseUrl);
     this.toolRegistry = new ToolRegistry(config);
     this.permChecker  = new PermissionChecker(config);
+    this.hooksEngine  = new HooksEngine(config.hooks ?? {});
   }
 
   /** 输出调试信息到 stderr（仅 verbose 模式） */
@@ -266,6 +269,18 @@ export class QueryEngine {
       return { content: `工具 ${name} 不存在`, isError: true };
     }
 
+    // PreToolUse hooks
+    const preResults = await this.hooksEngine.run('PreToolUse', { tool: name, input });
+    for (const hr of preResults) {
+      if (hr.blocked) {
+        const msg = hr.stderr?.trim() || hr.stdout?.trim() || 'Hook 阻止了此操作';
+        return { content: `[hook 阻止] ${msg}`, isError: true };
+      }
+      if (hr.stdout) {
+        yield `\n<user-prompt-submit-hook>\n${hr.stdout.trim()}\n</user-prompt-submit-hook>\n`;
+      }
+    }
+
     const perm = this.permChecker.check(tool, input);
 
     if (perm.needAsk) {
@@ -286,6 +301,10 @@ export class QueryEngine {
     const result = await Promise.resolve(tool.execute(input) as unknown as Promise<import('../tools/base.js').ToolResult> | import('../tools/base.js').ToolResult);
     this.debug(`tool end: ${name} isError=${result.isError} content=${result.content.length}chars`);
     yield new ToolCallInfo(name, input, 'end', result.content, result.isError);
+
+    // PostToolUse hooks
+    await this.hooksEngine.run('PostToolUse', { tool: name, input, output: result.content });
+
     return result;
   }
 

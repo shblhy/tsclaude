@@ -8,6 +8,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import type { HooksConfig } from './hooks.js';
 
 export interface McpServerConfig {
   command: string;
@@ -27,6 +28,8 @@ export interface Config {
   autoCompactThreshold: number;
   /** 调试模式：输出 API/工具调试信息到 stderr */
   verbose: boolean;
+  /** hooks 配置：在特定事件时执行 shell 命令 */
+  hooks: HooksConfig;
 }
 
 export function loadConfig(): Config {
@@ -39,6 +42,7 @@ export function loadConfig(): Config {
     mcpServers: {},
     autoCompactThreshold: 80000,
     verbose: false,
+    hooks: {},
   };
 
   // 层1：项目配置文件（.tsclaude/settings.json）
@@ -75,6 +79,8 @@ function applySettings(config: Config, settings: Record<string, unknown>): void 
   for (const [key, value] of Object.entries(settings)) {
     if (key === 'mcpServers' && typeof value === 'object' && value !== null) {
       Object.assign(config.mcpServers, value);
+    } else if (key === 'hooks' && typeof value === 'object' && value !== null) {
+      Object.assign(config.hooks, value);
     } else if (key in config) {
       (config as unknown as Record<string, unknown>)[key] = value;
     }
