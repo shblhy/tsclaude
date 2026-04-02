@@ -333,7 +333,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/think', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -354,6 +354,12 @@ export class REPL {
     });
 
     this.showWelcome();
+
+    // 注入持久记忆到系统提示
+    const memoryPrompt = this.memoryStore.buildSystemPromptSection();
+    if (memoryPrompt) {
+      this.engine.addPin(memoryPrompt);
+    }
 
     // REPL 主循环（对应 Claude Code 的 useREPLInput hook）
     while (true) {
@@ -4647,6 +4653,97 @@ export class REPL {
 
     if (body) req.write(body);
     req.end();
+  }
+
+  /** /memory 命令：持久记忆管理 */
+  private handleMemory(arg: string): void {
+    const parts = arg.trim().split(/\s+/);
+    const sub = parts[0] || '';
+
+    switch (sub) {
+      case '':
+      case 'list': {
+        const typeFilter = parts[1] as import('../infra/memory_store.js').MemoryType | undefined;
+        const entries = this.memoryStore.list(typeFilter);
+        if (entries.length === 0) {
+          console.log(`${C.dim}暂无记忆${typeFilter ? ` (类型: ${typeFilter})` : ''}${C.reset}`);
+          return;
+        }
+        console.log(`\n  ${C.assist}持久记忆${typeFilter ? ` [${typeFilter}]` : ''} (${entries.length} 条):${C.reset}`);
+        for (const e of entries) {
+          console.log(`    ${C.dim}[${e.type}]${C.reset} ${e.name} ${C.dim}(${e.id})${C.reset}`);
+          console.log(`      ${e.description}`);
+        }
+        console.log('');
+        break;
+      }
+      case 'show': {
+        const id = parts[1];
+        if (!id) { console.log(`${C.dim}用法: /memory show <id>${C.reset}`); return; }
+        const entry = this.memoryStore.get(id);
+        if (!entry) { console.log(`${C.error}记忆 ${id} 不存在${C.reset}`); return; }
+        console.log(`\n  ${C.assist}[${entry.type}] ${entry.name}${C.reset} ${C.dim}(${entry.id})${C.reset}`);
+        console.log(`  ${C.dim}描述: ${entry.description}${C.reset}`);
+        console.log(`  ${C.dim}创建: ${entry.createdAt}  更新: ${entry.updatedAt}${C.reset}`);
+        console.log(`\n${entry.content}\n`);
+        break;
+      }
+      case 'add': {
+        const type = parts[1] as import('../infra/memory_store.js').MemoryType;
+        if (!type || !['user', 'feedback', 'project', 'reference'].includes(type)) {
+          console.log(`${C.dim}用法: /memory add <user|feedback|project|reference> <name> -- <content>${C.reset}`);
+          return;
+        }
+        const rest = parts.slice(2).join(' ');
+        const sepIdx = rest.indexOf('--');
+        if (sepIdx === -1) {
+          console.log(`${C.dim}用法: /memory add <type> <name> -- <content>${C.reset}`);
+          return;
+        }
+        const name = rest.slice(0, sepIdx).trim();
+        const content = rest.slice(sepIdx + 2).trim();
+        if (!name || !content) {
+          console.log(`${C.dim}名称和内容都不能为空${C.reset}`);
+          return;
+        }
+        const id = this.memoryStore.save({ name, description: name, type, content });
+        console.log(`${C.success}已保存记忆: ${name} (${id})${C.reset}`);
+        break;
+      }
+      case 'rm':
+      case 'remove': {
+        const id = parts[1];
+        if (!id) { console.log(`${C.dim}用法: /memory rm <id>${C.reset}`); return; }
+        if (this.memoryStore.remove(id)) {
+          console.log(`${C.success}已删除记忆 ${id}${C.reset}`);
+        } else {
+          console.log(`${C.error}记忆 ${id} 不存在${C.reset}`);
+        }
+        break;
+      }
+      case 'search': {
+        const keyword = parts.slice(1).join(' ');
+        if (!keyword) { console.log(`${C.dim}用法: /memory search <关键词>${C.reset}`); return; }
+        const results = this.memoryStore.search(keyword);
+        if (results.length === 0) {
+          console.log(`${C.dim}未找到匹配 "${keyword}" 的记忆${C.reset}`);
+          return;
+        }
+        console.log(`\n  ${C.assist}搜索 "${keyword}" (${results.length} 条):${C.reset}`);
+        for (const e of results) {
+          console.log(`    ${C.dim}[${e.type}]${C.reset} ${e.name} ${C.dim}(${e.id})${C.reset}`);
+        }
+        console.log('');
+        break;
+      }
+      default:
+        console.log(`${C.dim}用法: /memory [list|show|add|rm|search] ...`);
+        console.log(`  /memory list [type]          列出记忆`);
+        console.log(`  /memory show <id>            显示详情`);
+        console.log(`  /memory add <type> <name> -- <content>  添加记忆`);
+        console.log(`  /memory rm <id>              删除记忆`);
+        console.log(`  /memory search <keyword>     搜索记忆${C.reset}`);
+    }
   }
 
   /** /token 命令：token 用量分析 */

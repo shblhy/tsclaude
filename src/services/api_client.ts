@@ -6,6 +6,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import type { MessageParam } from '@anthropic-ai/sdk/resources.js';
+import { addCacheBreakpoints } from './cache_breakpoints.js';
 
 export interface StreamChunk {
   type: 'text' | 'tool_use' | 'raw_content' | 'usage' | 'thinking' | 'thinking_delta';
@@ -73,7 +74,7 @@ export class APIClient {
       model:      params.model,
       max_tokens: params.maxTokens ?? 8096,
       system:     systemBlocks,
-      messages:   params.messages,
+      messages:   addCacheBreakpoints(params.messages),
       tools:      params.tools.length ? (params.tools as Anthropic.Tool[]) : undefined,
       ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
       ...(params.topP !== undefined ? { top_p: params.topP } : {}),
