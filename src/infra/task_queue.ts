@@ -26,11 +26,13 @@ export interface QueuedTask {
   priority: number;
 }
 
-interface InternalTask {
+interface InternalTask<T = any> {
   id: string;
-  fn: () => Promise<void>;
+  fn: () => Promise<T>;
   priority: number;
   cancelled: boolean;
+  resolve: (value: T) => void;
+  reject: (error: any) => void;
 }
 
 let nextId = 0;
@@ -38,9 +40,10 @@ let nextId = 0;
 export class TaskQueue {
   private concurrency: number;
   private onError?: (error: Error) => void;
-  private queue: InternalTask[] = [];
+  private queue: InternalTask<any>[] = [];
   private activeCount = 0;
   private drainResolvers: (() => void)[] = [];
+  private paused = false;
 
   constructor(options: QueueOptions = {}) {
     this.concurrency = options.concurrency ?? 1;
@@ -57,22 +60,33 @@ export class TaskQueue {
     return this.activeCount;
   }
 
-  /** 添加任务，返回任务 ID */
-  add(fn: () => Promise<void>, options: TaskOptions = {}): string {
-    const id = `task_${++nextId}`;
-    const task: InternalTask = {
-      id,
-      fn,
-      priority: options.priority ?? 0,
-      cancelled: false,
-    };
+  /** 添加任务，返回 Promise */
+  add<T>(fn: () => Promise<T>, options: TaskOptions = {}): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const id = `task_${++nextId}`;
+      const task: InternalTask<T> = {
+        id,
+        fn,
+        priority: options.priority ?? 0,
+        cancelled: false,
+        resolve,
+        reject,
+      };
 
-    this.queue.push(task);
-    // 按优先级排序（高优先级在前）
-    this.queue.sort((a, b) => b.priority - a.priority);
+      this.queue.push(task);
+      this.queue.sort((a, b) => b.priority - a.priority);
 
+      this.processNext();
+    });
+  }
+
+  pause(): void {
+    this.paused = true;
+  }
+
+  resume(): void {
+    this.paused = false;
     this.processNext();
-    return id;
   }
 
   /** 取消等待中的任务 */
@@ -110,13 +124,13 @@ export class TaskQueue {
   }
 
   private processNext(): void {
+    if (this.paused) return;
+
     while (this.activeCount < this.concurrency) {
-      // 找到第一个未取消的任务
       const idx = this.queue.findIndex(t => !t.cancelled);
       if (idx === -1) break;
 
       const task = this.queue.splice(idx, 1)[0];
-      // 清理已取消的任务
       this.queue = this.queue.filter(t => !t.cancelled);
 
       this.activeCount++;
@@ -124,10 +138,12 @@ export class TaskQueue {
     }
   }
 
-  private async runTask(task: InternalTask): Promise<void> {
+  private async runTask(task: InternalTask<any>): Promise<void> {
     try {
-      await task.fn();
+      const result = await task.fn();
+      task.resolve(result);
     } catch (err: any) {
+      task.reject(err);
       if (this.onError) {
         this.onError(err instanceof Error ? err : new Error(String(err)));
       }
