@@ -4809,6 +4809,26 @@ export class REPL {
     }
   }
 
+  /** /init 命令：初始化项目 */
+  private handleInit(): void {
+    const result = initProject(this.config.cwd);
+    if (result.createdFiles.length > 0) {
+      console.log(`${C.success}项目已初始化:${C.reset}`);
+      for (const f of result.createdFiles) {
+        console.log(`  + ${f}`);
+      }
+    }
+    if (result.skippedFiles && result.skippedFiles.length > 0) {
+      console.log(`${C.dim}已跳过（已存在）:${C.reset}`);
+      for (const f of result.skippedFiles) {
+        console.log(`  - ${f}`);
+      }
+    }
+    if (result.createdFiles.length === 0) {
+      console.log(`${C.dim}项目已经初始化过了${C.reset}`);
+    }
+  }
+
   /** /token 命令：token 用量分析 */
   private handleToken(): void {
     const msgs = this.engine.getMessages();
