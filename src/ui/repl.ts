@@ -45,6 +45,7 @@ import { PreventSleep } from '../services/prevent_sleep.js';
 import { PermissionManager } from '../services/permission_manager.js';
 import { ReviewDiffCollector, parseReviewTarget } from '../services/review_diff.js';
 import { WorkspaceManager, validateDirectory } from '../services/workspace_manager.js';
+import { EffortManager, parseEffortLevel, EFFORT_LEVELS } from '../services/effort_manager.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -356,7 +357,7 @@ export class REPL {
         const commands = [
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
-          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp', '/permissions', '/review', '/add-dir',
+          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp', '/permissions', '/review', '/add-dir', '/effort',
           '/doctor', '/init', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/notify', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
@@ -585,6 +586,7 @@ export class REPL {
             `    /permissions 管理工具权限规则（/permissions [allow|deny|remove|mode|reset]）`,
             `    /review      AI 代码审查（/review [staged|all|HEAD~N]）`,
             `    /add-dir     添加额外工作目录（/add-dir <path>）`,
+            `    /effort      设置思考努力级别（/effort [low|medium|high|max]）`,
             `    /mcp         MCP 服务器管理`,
             `    /doctor      诊断环境配置`,
             `    /init        初始化项目（创建 .tsclaude/settings.json 和 CLAUDE.md）`,
@@ -701,6 +703,11 @@ export class REPL {
       case '/add-dir': {
         const arg = cmd.slice('/add-dir'.length).trim();
         this.handleAddDir(arg);
+        break;
+      }
+      case '/effort': {
+        const arg = cmd.slice('/effort'.length).trim();
+        this.handleEffort(arg);
         break;
       }
       case '/export': {
@@ -1453,6 +1460,43 @@ export class REPL {
     }
 
     console.log(`${C.success}已添加工作目录: ${validation.absolutePath}${C.reset}`);
+  }
+
+  /** /effort 命令：设置思考努力级别 */
+  private handleEffort(arg: string): void {
+    // 懒初始化 effort manager
+    if (!(this as any)._effortMgr) {
+      (this as any)._effortMgr = new EffortManager();
+    }
+    const mgr: EffortManager = (this as any)._effortMgr;
+
+    if (!arg) {
+      // 无参数：显示当前状态
+      console.log(mgr.formatStatus());
+      console.log(`${C.dim}用法: /effort [${EFFORT_LEVELS.join('|')}|reset]${C.reset}`);
+      return;
+    }
+
+    if (arg === 'reset' || arg === 'auto' || arg === 'default') {
+      mgr.reset();
+      this.engine.setThinking(undefined);
+      console.log(`${C.success}已重置 effort 为默认${C.reset}`);
+      return;
+    }
+
+    const level = parseEffortLevel(arg);
+    if (!level) {
+      console.log(`${C.error}无效的级别: ${arg}${C.reset}`);
+      console.log(`${C.dim}可选: ${EFFORT_LEVELS.join(', ')}, reset${C.reset}`);
+      return;
+    }
+
+    mgr.setLevel(level);
+    const config = mgr.getThinkingConfig();
+    if (config) {
+      this.engine.setThinking(config);
+    }
+    console.log(`${C.success}${mgr.formatStatus()}${C.reset}`);
   }
 
   /** /review 命令：准备代码审查 prompt（返回 null 表示无需审查） */
