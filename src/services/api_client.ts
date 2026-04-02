@@ -1,129 +1,146 @@
 /**
- * 第3层：业务逻辑层 - API 客户端
+ * 第3层：服务层 - API 客户端
  *
- * 对应 Claude Code 的 services/api/claude.ts
- * 封装 Anthropic SDK，提供流式调用接口
+ * 核心职责：
+ * - 带重试的 HTTP 客户端
+ * - 请求/响应拦截器
  */
-import Anthropic from '@anthropic-ai/sdk';
-import type { MessageParam } from '@anthropic-ai/sdk/resources.js';
-import { addCacheBreakpoints } from './cache_breakpoints.js';
 
-export interface StreamChunk {
-  type: 'text' | 'tool_use' | 'raw_content' | 'usage' | 'thinking' | 'thinking_delta';
-  text?: string;
-  id?: string;
-  name?: string;
-  input?: Record<string, unknown>;
-  content?: Anthropic.ContentBlock[];
-  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number };
+export interface ApiClientOptions {
+  baseURL: string;
+  timeout?: number;
+  maxRetries?: number;
+  headers?: Record<string, string>;
 }
 
-export interface StreamParams {
-  model:    string;
-  system:   string;
-  messages: MessageParam[];
-  tools:    Array<{ name: string; description: string; input_schema: object }>;
-  maxTokens?: number;
-  temperature?: number;
-  topP?: number;
-  thinking?: { type: 'enabled'; budget_tokens: number };
-  onRetry?: (attempt: number, delay: number, error: any) => void;
+export interface RequestConfig {
+  method: string;
+  path: string;
+  body?: any;
+  headers?: Record<string, string>;
+  params?: Record<string, any>;
 }
 
-export class APIClient {
-  private client: Anthropic;
+export interface ApiResponse<T = any> {
+  status: number;
+  data: T;
+  headers: Headers;
+}
 
-  constructor(apiKey: string, baseUrl?: string) {
-    this.client = new Anthropic({
-      apiKey,
-      ...(baseUrl ? { baseURL: baseUrl } : {}),
-    });
+type RequestInterceptor = (config: RequestConfig) => RequestConfig;
+type ResponseInterceptor = (response: ApiResponse) => ApiResponse;
+
+export class ApiClient {
+  private baseURL: string;
+  private timeout: number;
+  private maxRetries: number;
+  private headers: Record<string, string>;
+  private requestInterceptors: RequestInterceptor[] = [];
+  private responseInterceptors: ResponseInterceptor[] = [];
+
+  constructor(options: ApiClientOptions) {
+    this.baseURL = options.baseURL;
+    this.timeout = options.timeout ?? 30000;
+    this.maxRetries = options.maxRetries ?? 3;
+    this.headers = options.headers ?? {};
   }
 
-  /** 流式调用，逐 chunk yield（对应 messages.create({stream:true}) + SSE 解析） */
-  async *stream(params: StreamParams): AsyncGenerator<StreamChunk> {
-    const maxRetries = 3;
+  addRequestInterceptor(interceptor: RequestInterceptor): void {
+    this.requestInterceptors.push(interceptor);
+  }
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  addResponseInterceptor(interceptor: ResponseInterceptor): void {
+    this.responseInterceptors.push(interceptor);
+  }
+
+  async request<T = any>(config: RequestConfig): Promise<ApiResponse<T>> {
+    let finalConfig = { ...config };
+    for (const interceptor of this.requestInterceptors) {
+      finalConfig = interceptor(finalConfig);
+    }
+
+    let lastError: any;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       try {
-        yield* this.doStream(params);
-        return;
-      } catch (e: any) {
-        const status = e.status || e.statusCode;
-        const isRetryable = status === 429 || status === 529 ||
-          e.code === 'ECONNRESET' || e.code === 'ECONNREFUSED' || e.code === 'ETIMEDOUT';
-        if (!isRetryable || attempt === maxRetries) throw e;
-        const delay = Math.min(1000 * Math.pow(2, attempt), 8000);
-        params.onRetry?.(attempt + 1, delay, e);
-        await new Promise(r => setTimeout(r, delay));
+        let response = await this.executeRequest<T>(finalConfig);
+
+        for (const interceptor of this.responseInterceptors) {
+          response = interceptor(response);
+        }
+
+        return response;
+      } catch (error: any) {
+        lastError = error;
+
+        if (!this.shouldRetry(error, attempt)) {
+          throw error;
+        }
+
+        await this.delay(attempt);
       }
+    }
+
+    throw lastError;
+  }
+
+  private async executeRequest<T>(config: RequestConfig): Promise<ApiResponse<T>> {
+    const url = this.buildURL(config.path, config.params);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeout);
+
+    try {
+      const response = await fetch(url, {
+        method: config.method,
+        headers: {
+          ...this.headers,
+          ...config.headers,
+          ...(config.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: config.body ? JSON.stringify(config.body) : undefined,
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const error: any = new Error(`HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+
+      const data = await response.json();
+
+      return {
+        status: response.status,
+        data,
+        headers: response.headers,
+      };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  private async *doStream(params: StreamParams): AsyncGenerator<StreamChunk> {
-    // 系统提示使用 prompt caching（cache_control: ephemeral）
-    const systemBlocks = [
-      {
-        type: 'text' as const,
-        text: params.system,
-        cache_control: { type: 'ephemeral' as const },
-      },
-    ];
+  private shouldRetry(error: any, attempt: number): boolean {
+    if (attempt >= this.maxRetries) return false;
 
-    const stream = this.client.messages.stream({
-      model:      params.model,
-      max_tokens: params.maxTokens ?? 8096,
-      system:     systemBlocks,
-      messages:   addCacheBreakpoints(params.messages),
-      tools:      params.tools.length ? (params.tools as Anthropic.Tool[]) : undefined,
-      ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
-      ...(params.topP !== undefined ? { top_p: params.topP } : {}),
-      ...(params.thinking ? { thinking: params.thinking } : {}),
-    });
+    const status = error.status;
+    if (status && status >= 400 && status < 500) return false;
 
-    // 实时 yield 文本 delta（流式渲染）
-    for await (const event of stream) {
-      if (
-        event.type === 'content_block_delta' &&
-        event.delta.type === 'text_delta'
-      ) {
-        yield { type: 'text', text: event.delta.text };
-      }
-      // 扩展思考：thinking block 开始
-      if (event.type === 'content_block_start' && (event.content_block as any).type === 'thinking') {
-        yield { type: 'thinking', text: '' };
-      }
-      // 扩展思考：thinking delta
-      if (event.type === 'content_block_delta' && (event.delta as any).type === 'thinking_delta') {
-        yield { type: 'thinking_delta', text: (event.delta as any).thinking };
-      }
+    return true;
+  }
+
+  private async delay(attempt: number): Promise<void> {
+    const delayMs = Math.min(500 * Math.pow(2, attempt), 5000);
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+  }
+
+  private buildURL(path: string, params?: Record<string, any>): string {
+    const url = this.baseURL + path;
+    if (!params) return url;
+
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      query.append(key, String(value));
     }
 
-    // 最终消息：含完整工具调用信息和 token 用量
-    const final = await stream.finalMessage();
-    yield { type: 'raw_content', content: final.content };
-
-    if (final.usage) {
-      yield {
-        type: 'usage',
-        usage: {
-          inputTokens:  final.usage.input_tokens,
-          outputTokens: final.usage.output_tokens,
-          cacheReadTokens: (final.usage as any).cache_read_input_tokens ?? 0,
-          cacheCreationTokens: (final.usage as any).cache_creation_input_tokens ?? 0,
-        },
-      };
-    }
-
-    for (const block of final.content) {
-      if (block.type === 'tool_use') {
-        yield {
-          type:  'tool_use',
-          id:    block.id,
-          name:  block.name,
-          input: block.input as Record<string, unknown>,
-        };
-      }
-    }
+    return `${url}?${query.toString()}`;
   }
 }
