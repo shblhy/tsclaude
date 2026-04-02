@@ -34,6 +34,7 @@ import { MacroStore } from './macro_store.js';
 import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
 import { MemoryStore } from '../infra/memory_store.js';
+import { initProject } from '../infra/init.js';
 import { analyzeContextUsage } from '../services/context_usage.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
@@ -924,6 +925,9 @@ export class REPL {
         this.handleMemory(arg);
         break;
       }
+      case '/init':
+        this.handleInit();
+        break;
       case '/quit':
         this.shutdown();
         rl.close();

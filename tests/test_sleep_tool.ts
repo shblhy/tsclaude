@@ -40,16 +40,17 @@ function test(name: string, ok: boolean, detail?: string) {
 // ============================================================
 // Test 3: 正常执行等待
 // ============================================================
-await (async () => {
-  const tool = new SleepTool();
-  const start = Date.now();
-  const result = await tool.executeAsync({ seconds: 0.1 });
-  const elapsed = Date.now() - start;
-  test('等待 0.1s 实际等待', elapsed >= 80);
-  test('等待 0.1s 不超时', elapsed < 500);
-  test('结果不是错误', result.isError === false);
-  test('结果包含等待时间', result.content.includes('0.1'));
-})();
+(async () => {
+  await (async () => {
+    const tool = new SleepTool();
+    const start = Date.now();
+    const result = await tool.executeAsync({ seconds: 0.1 });
+    const elapsed = Date.now() - start;
+    test('等待 0.1s 实际等待', elapsed >= 80);
+    test('等待 0.1s 不超时', elapsed < 500);
+    test('结果不是错误', result.isError === false);
+    test('结果包含等待时间', result.content.includes('0.1'));
+  })();
 
 // ============================================================
 // Test 4: 最大等待时间限制
@@ -87,3 +88,4 @@ await (async () => {
 // ============================================================
 console.log(`\nSleep tool tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
+})();

@@ -18,6 +18,7 @@ import { ListFilesTool } from './listfiles_tool.js';
 import { EnvTool } from './env_tool.js';
 import { AskUserTool } from './askuser_tool.js';
 import { TodoWriteTool } from './todowrite_tool.js';
+import { SleepTool } from './sleep_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -32,6 +33,7 @@ export class ToolRegistry {
     this.register(new EnvTool());
     this.register(new AskUserTool());
     this.register(new TodoWriteTool());
+    this.register(new SleepTool());
 
     // 写操作工具：noTools 模式下不注册
     if (!config.noTools) {

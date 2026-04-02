@@ -19,6 +19,7 @@ import { PermissionRequest } from '../tools/base.js';
 import { buildClaudeMdPrompt } from './claudemd.js';
 import { collectEnvInfo } from './env_info.js';
 import { HooksEngine } from '../infra/hooks.js';
+import { smartCompact } from './smart_compact.js';
 
 /** token 用量信息 */
 export class UsageInfo {
@@ -327,7 +328,9 @@ export class QueryEngine {
 
     this.debug(`tool start: ${name} args=${JSON.stringify(input).slice(0, 100)}`);
     yield new ToolCallInfo(name, input, 'start');
-    const result = await Promise.resolve(tool.execute(input) as unknown as Promise<import('../tools/base.js').ToolResult> | import('../tools/base.js').ToolResult);
+    // 优先使用 executeAsync（支持异步工具如 SleepTool）
+    const execFn = (tool as any).executeAsync ? (tool as any).executeAsync.bind(tool) : tool.execute.bind(tool);
+    const result = await Promise.resolve(execFn(input) as unknown as Promise<import('../tools/base.js').ToolResult> | import('../tools/base.js').ToolResult);
     this.debug(`tool end: ${name} isError=${result.isError} content=${result.content.length}chars`);
     yield new ToolCallInfo(name, input, 'end', result.content, result.isError);
 
@@ -503,34 +506,15 @@ export class QueryEngine {
     return 16384;
   }
 
-  /** 压缩对话：清空历史，插入一条摘要作为上下文 */
+  /** 压缩对话：智能提取上下文摘要，保留最近几轮对话 */
   compact(): { beforeCount: number; afterCount: number } {
     const beforeCount = this.messages.length;
     if (beforeCount === 0) {
       return { beforeCount: 0, afterCount: 0 };
     }
 
-    // 提取最后一条助手回复作为保留上下文
-    let lastAssistant = '';
-    for (let i = this.messages.length - 1; i >= 0; i--) {
-      const msg = this.messages[i];
-      if (msg.role === 'assistant' && typeof msg.content === 'string') {
-        lastAssistant = msg.content.slice(0, 500);
-        break;
-      }
-    }
-
-    this.messages = [];
-    if (lastAssistant) {
-      this.messages.push({
-        role: 'user',
-        content: `[对话已压缩] 之前的对话摘要：上一轮助手回复要点 — ${lastAssistant}`,
-      });
-      this.messages.push({
-        role: 'assistant',
-        content: '好的，我已了解之前的上下文。请继续。',
-      });
-    }
+    const result = smartCompact(this.messages);
+    this.messages = result.messages;
 
     return { beforeCount, afterCount: this.messages.length };
   }
