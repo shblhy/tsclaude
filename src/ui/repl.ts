@@ -44,6 +44,7 @@ import { Notifier } from '../services/notifier.js';
 import { PreventSleep } from '../services/prevent_sleep.js';
 import { PermissionManager } from '../services/permission_manager.js';
 import { ReviewDiffCollector, parseReviewTarget } from '../services/review_diff.js';
+import { WorkspaceManager, validateDirectory } from '../services/workspace_manager.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -355,7 +356,7 @@ export class REPL {
         const commands = [
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
-          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp', '/permissions', '/review',
+          '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp', '/permissions', '/review', '/add-dir',
           '/doctor', '/init', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/memory', '/think', '/context-usage', '/fork', '/cost', '/status', '/run', '/notify', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
@@ -583,6 +584,7 @@ export class REPL {
             `    /tools       列出所有可用工具`,
             `    /permissions 管理工具权限规则（/permissions [allow|deny|remove|mode|reset]）`,
             `    /review      AI 代码审查（/review [staged|all|HEAD~N]）`,
+            `    /add-dir     添加额外工作目录（/add-dir <path>）`,
             `    /mcp         MCP 服务器管理`,
             `    /doctor      诊断环境配置`,
             `    /init        初始化项目（创建 .tsclaude/settings.json 和 CLAUDE.md）`,
@@ -694,6 +696,11 @@ export class REPL {
       case '/permissions': {
         const arg = cmd.slice('/permissions'.length).trim();
         this.handlePermissions(arg);
+        break;
+      }
+      case '/add-dir': {
+        const arg = cmd.slice('/add-dir'.length).trim();
+        this.handleAddDir(arg);
         break;
       }
       case '/export': {
@@ -1416,6 +1423,36 @@ export class REPL {
         console.log(`${C.error}未知子命令: ${subCmd}${C.reset}`);
         console.log(`${C.dim}可用: allow, deny, remove, mode, reset${C.reset}`);
     }
+  }
+
+  /** /add-dir 命令：添加额外工作目录 */
+  private handleAddDir(arg: string): void {
+    if (!arg) {
+      // 无参数：显示当前工作目录列表
+      const mgr = new WorkspaceManager(this.config.cwd);
+      console.log(mgr.formatSummary());
+      console.log(`${C.dim}用法: /add-dir <path>  添加工作目录${C.reset}`);
+      return;
+    }
+
+    // 验证路径
+    const validation = validateDirectory(arg);
+    if (!validation.valid) {
+      switch (validation.reason) {
+        case 'empty_path':
+          console.log(`${C.error}请提供目录路径${C.reset}`);
+          break;
+        case 'not_found':
+          console.log(`${C.error}路径不存在: ${arg}${C.reset}`);
+          break;
+        case 'not_a_directory':
+          console.log(`${C.error}不是目录: ${arg}${C.reset}`);
+          break;
+      }
+      return;
+    }
+
+    console.log(`${C.success}已添加工作目录: ${validation.absolutePath}${C.reset}`);
   }
 
   /** /review 命令：准备代码审查 prompt（返回 null 表示无需审查） */
