@@ -48,6 +48,7 @@ import { WorkspaceManager, validateDirectory } from '../services/workspace_manag
 import { EffortManager, parseEffortLevel, EFFORT_LEVELS } from '../services/effort_manager.js';
 import { collectBugReportInfo, formatBugReport, buildGitHubIssueUrl } from '../services/bug_report.js';
 import { StreamingHighlighter } from './syntax_highlight.js';
+import { expandMentions } from '../services/mention_expander.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -433,6 +434,15 @@ export class REPL {
         } else {
           await this.handleCommand(input, rl);
           continue;
+        }
+      }
+
+      // @mention 文件附件展开（对应 Claude Code 的 extractAtMentionedFiles）
+      {
+        const mentionResult = expandMentions(input, this.config.cwd);
+        if (mentionResult.attachedFiles.length > 0) {
+          console.log(`${C.dim}📎 已附加 ${mentionResult.attachedFiles.length} 个文件${C.reset}`);
+          input = mentionResult.expandedPrompt;
         }
       }
 
