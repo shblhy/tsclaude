@@ -46,6 +46,7 @@ import { PermissionManager } from '../services/permission_manager.js';
 import { ReviewDiffCollector, parseReviewTarget } from '../services/review_diff.js';
 import { WorkspaceManager, validateDirectory } from '../services/workspace_manager.js';
 import { EffortManager, parseEffortLevel, EFFORT_LEVELS } from '../services/effort_manager.js';
+import { collectBugReportInfo, formatBugReport, buildGitHubIssueUrl } from '../services/bug_report.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -589,6 +590,7 @@ export class REPL {
             `    /effort      设置思考努力级别（/effort [low|medium|high|max]）`,
             `    /mcp         MCP 服务器管理`,
             `    /doctor      诊断环境配置`,
+            `    /bug         报告 Bug（收集系统信息并打开 GitHub Issue）`,
             `    /init        初始化项目（创建 .tsclaude/settings.json 和 CLAUDE.md）`,
             ``,
             `  ${C.assist}其他:${C.reset}`,
@@ -756,6 +758,11 @@ export class REPL {
       case '/doctor':
         this.handleDoctor();
         break;
+      case '/bug': {
+        const arg = cmd.slice('/bug'.length).trim();
+        this.handleBug(arg, rl);
+        break;
+      }
       case '/log': {
         const arg = cmd.slice('/log'.length).trim();
         this.handleLog(arg);
@@ -1871,6 +1878,42 @@ export class REPL {
     console.log(`✓ 已撤销 ${removed} 条消息`);
     if (preview) {
       console.log(`${C.dim}  撤销的用户消息: ${preview}${C.reset}`);
+    }
+  }
+
+  /** /bug 命令：收集系统信息并引导报告 Bug */
+  private handleBug(description: string, rl: readline.Interface): void {
+    const info = collectBugReportInfo({
+      cwd: this.config.cwd,
+      model: this.engine.getModel(),
+      messageCount: this.engine.getMessages().length,
+      version: '0.1.0',
+    });
+
+    const report = formatBugReport(info, description || undefined);
+
+    console.log(`\n${C.assist}Bug 报告信息：${C.reset}\n`);
+    console.log(report);
+
+    const title = description
+      ? `[Bug] ${description.slice(0, 60)}`
+      : '[Bug] ';
+    const url = buildGitHubIssueUrl(title, report);
+
+    console.log(`${C.dim}────────────────────────────────────────${C.reset}`);
+    console.log(`${C.assist}报告方式：${C.reset}`);
+    console.log(`  1. 打开 GitHub Issue: ${C.dim}${url.slice(0, 80)}...${C.reset}`);
+    console.log(`  2. 复制上方信息手动提交到 GitHub`);
+    console.log(`\n${C.dim}提示: /bug <描述> 可直接附带问题描述${C.reset}\n`);
+
+    // 尝试自动打开浏览器（仅 macOS）
+    if (process.platform === 'darwin' && description) {
+      try {
+        child_process.execSync(`open "${url}"`, { stdio: 'ignore' });
+        console.log(`${C.success}✓ 已在浏览器中打开 GitHub Issue 页面${C.reset}`);
+      } catch {
+        // 打开失败，用户可手动复制
+      }
     }
   }
 
