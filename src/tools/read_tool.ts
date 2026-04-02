@@ -8,6 +8,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Tool, ToolResult } from './base.js';
+import { hasBinaryExtension, isBinaryContent } from '../infra/binary_detection.js';
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
@@ -67,9 +68,26 @@ export class ReadTool implements Tool {
       return this.readNotebook(filePath);
     }
 
+    // 二进制文件检测：按扩展名（不含已处理的图片/notebook）
+    const ext = path.extname(filePath).toLowerCase();
+    if (hasBinaryExtension(filePath) && !IMAGE_EXTENSIONS.has(ext)) {
+      return {
+        content: `无法读取二进制文件 ${path.basename(filePath)}（${ext}）。此文件类型不支持作为文本读取。`,
+        isError: true,
+      };
+    }
+
     // 文本文件：原有逻辑
     try {
-      const content = fs.readFileSync(filePath, 'utf-8');
+      const rawBuf = fs.readFileSync(filePath);
+      // 内容级二进制检测（null 字节等）
+      if (isBinaryContent(rawBuf)) {
+        return {
+          content: `文件 ${path.basename(filePath)} 包含二进制内容，无法作为文本读取。`,
+          isError: true,
+        };
+      }
+      const content = rawBuf.toString('utf-8');
       const lines   = content.split('\n').slice(offset, offset + limit);
       const result  = lines.map((l, i) => `${offset + i + 1}\t${l}`).join('\n');
       return { content: result, isError: false };
