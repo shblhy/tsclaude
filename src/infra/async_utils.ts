@@ -1,82 +1,87 @@
 /**
- * 第1层：基础设施层 - 异步工具函数
+ * 第1层：基础设施层 - 异步工具集
  *
- * 对应 Claude Code 的 sleep.ts
+ * 对应 Claude Code 的 p-map 等第三方库
  *
  * 核心职责：
- * - 支持 AbortSignal 的 sleep（可中止等待）
- * - withTimeout 超时竞赛（给 Promise 加超时限制）
+ * - pMap（并发映射）
+ * - pLimit（并发限制）
+ * - pAll（并发执行）
+ * - pRace（竞速执行）
  */
 
-/**
- * 支持 AbortSignal 的异步等待
- *
- * 默认情况下，abort 会静默解析（resolve），调用方应在 await 后
- * 检查 signal.aborted。传入 throwOnAbort: true 使 abort 抛出异常。
- * 传入 abortError 自定义抛出的错误（隐含 throwOnAbort: true）。
- */
-export function sleep(
-  ms: number,
-  signal?: AbortSignal,
-  opts?: { throwOnAbort?: boolean; abortError?: () => Error },
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    // 先检查已中止状态（避免 timer 的暂时性死区问题）
-    if (signal?.aborted) {
-      if (opts?.throwOnAbort || opts?.abortError) {
-        reject(opts.abortError?.() ?? new Error('aborted'));
-      } else {
-        resolve();
-      }
-      return;
-    }
-
-    const timer = setTimeout(
-      (sig: AbortSignal | undefined, onAbort: () => void, res: () => void) => {
-        sig?.removeEventListener('abort', onAbort);
-        res();
-      },
-      ms,
-      signal,
-      onAbort,
-      resolve,
-    );
-
-    function onAbort(): void {
-      clearTimeout(timer);
-      if (opts?.throwOnAbort || opts?.abortError) {
-        reject(opts.abortError?.() ?? new Error('aborted'));
-      } else {
-        resolve();
-      }
-    }
-
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
+export interface PMapOptions {
+  concurrency?: number;
 }
 
 /**
- * 给 Promise 添加超时限制
- *
- * 如果 promise 在 ms 毫秒内未完成，以 Error(message) 拒绝。
- * 注意：这不会取消底层操作，只是让调用方提前得到控制权。
+ * 并发映射：对数组元素并发执行异步操作，限制并发数
  */
-export function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-  message: string,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      (rej: (e: Error) => void, msg: string) => rej(new Error(msg)),
-      ms,
-      reject,
-      message,
-    );
-    if (typeof timer === 'object') timer.unref?.();
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer);
-  });
+export async function pMap<T, R>(
+  items: T[],
+  mapper: (item: T, index: number) => Promise<R>,
+  options: PMapOptions = {},
+): Promise<R[]> {
+  const concurrency = options.concurrency ?? Infinity;
+  const results: R[] = new Array(items.length);
+  let index = 0;
+
+  async function runNext(): Promise<void> {
+    const currentIndex = index++;
+    if (currentIndex >= items.length) return;
+    results[currentIndex] = await mapper(items[currentIndex], currentIndex);
+    await runNext();
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => runNext()));
+  return results;
+}
+
+/**
+ * 并发限制器：返回一个函数，限制同时执行的任务数
+ */
+export function pLimit(concurrency: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  const queue: Array<() => void> = [];
+  let running = 0;
+
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    return new Promise<T>((resolve, reject) => {
+      const run = async () => {
+        running++;
+        try {
+          const result = await fn();
+          resolve(result);
+        } catch (error) {
+          reject(error);
+        } finally {
+          running--;
+          const next = queue.shift();
+          if (next) next();
+        }
+      };
+
+      if (running < concurrency) {
+        void run();
+      } else {
+        queue.push(run);
+      }
+    });
+  };
+}
+
+/**
+ * 并发执行所有任务，限制并发数
+ */
+export async function pAll<T>(
+  tasks: Array<() => Promise<T>>,
+  options: PMapOptions = {},
+): Promise<T[]> {
+  return pMap(tasks, task => task(), options);
+}
+
+/**
+ * 竞速执行：返回最快完成的任务结果
+ */
+export async function pRace<T>(tasks: Array<() => Promise<T>>): Promise<T> {
+  return Promise.race(tasks.map(task => task()));
 }
