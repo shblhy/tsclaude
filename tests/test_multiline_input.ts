@@ -1,112 +1,139 @@
 /**
- * 测试：多行输入模式 (<<EOF)
+ * 测试 heredoc 多行输入处理器
  *
- * 验证 heredoc 风格多行输入的解析逻辑
+ * 支持在 REPL 中使用 <<EOF 风格的多行输入
  */
 import * as assert from 'node:assert';
+import { describe, it } from 'node:test';
 
-let passed = 0, failed = 0;
-function test(name: string, ok: boolean) {
-  if (ok) { console.log(`  ✓ ${name}`); passed++; }
-  else    { console.log(`  ✗ ${name}`); failed++; }
+async function load() {
+  return await import('../src/ui/multiline_input.js');
 }
 
-/** 检测 heredoc 开始标记，返回终止符 */
-function detectHeredoc(input: string): string | null {
-  const match = input.match(/^<<(\w+)\s*$/);
-  return match ? match[1] : null;
-}
+// ── detectHeredoc ───────────────────────────────────────────────
 
-/** 模拟多行收集器 */
-class MultilineCollector {
-  private lines: string[] = [];
-  private terminator: string;
-  private prefix: string;
+describe('detectHeredoc', () => {
+  it('should detect <<EOF at end of line', async () => {
+    const { detectHeredoc } = await load();
+    const result = detectHeredoc('explain this <<EOF');
+    assert.ok(result);
+    assert.strictEqual(result!.delimiter, 'EOF');
+    assert.strictEqual(result!.prefix, 'explain this ');
+  });
 
-  constructor(terminator: string, prefix: string = '') {
-    this.terminator = terminator;
-    this.prefix = prefix;
-  }
+  it('should detect <<END', async () => {
+    const { detectHeredoc } = await load();
+    const result = detectHeredoc('code <<END');
+    assert.ok(result);
+    assert.strictEqual(result!.delimiter, 'END');
+  });
 
-  /** 添加一行，返回 true 表示收集完成 */
-  addLine(line: string): boolean {
-    if (line.trim() === this.terminator) {
-      return true; // 收集完成
-    }
-    this.lines.push(line);
-    return false;
-  }
+  it('should detect <<DONE', async () => {
+    const { detectHeredoc } = await load();
+    const result = detectHeredoc('<<DONE');
+    assert.ok(result);
+    assert.strictEqual(result!.delimiter, 'DONE');
+    assert.strictEqual(result!.prefix, '');
+  });
 
-  /** 获取完整文本 */
-  getText(): string {
-    const content = this.lines.join('\n');
-    return this.prefix ? `${this.prefix}\n${content}` : content;
-  }
+  it('should detect custom delimiter', async () => {
+    const { detectHeredoc } = await load();
+    const result = detectHeredoc('fix this <<MYDELIM');
+    assert.ok(result);
+    assert.strictEqual(result!.delimiter, 'MYDELIM');
+  });
 
-  lineCount(): number {
-    return this.lines.length;
-  }
-}
+  it('should not detect << without valid delimiter', async () => {
+    const { detectHeredoc } = await load();
+    assert.strictEqual(detectHeredoc('some << text'), null);
+  });
 
-// --- 测试 1：检测 heredoc 标记 ---
-{
-  test('检测 <<EOF', detectHeredoc('<<EOF') === 'EOF');
-  test('检测 <<END', detectHeredoc('<<END') === 'END');
-  test('检测 <<PROMPT', detectHeredoc('<<PROMPT') === 'PROMPT');
-  test('普通输入不匹配', detectHeredoc('hello world') === null);
-  test('<<无标记不匹配', detectHeredoc('<<') === null);
-  test('带空格的 EOF', detectHeredoc('<<EOF  ') === 'EOF');
-}
+  it('should not detect << in middle of text', async () => {
+    const { detectHeredoc } = await load();
+    assert.strictEqual(detectHeredoc('a << b >> c'), null);
+  });
 
-// --- 测试 2：多行收集 ---
-{
-  const collector = new MultilineCollector('EOF');
-  test('第一行未完成', !collector.addLine('第一行'));
-  test('第二行未完成', !collector.addLine('第二行'));
-  test('第三行未完成', !collector.addLine('第三行'));
-  test('EOF 完成', collector.addLine('EOF'));
-  test('行数正确', collector.lineCount() === 3);
-  test('文本正确', collector.getText() === '第一行\n第二行\n第三行');
-}
+  it('should not detect single <', async () => {
+    const { detectHeredoc } = await load();
+    assert.strictEqual(detectHeredoc('explain <this>'), null);
+  });
 
-// --- 测试 3：带前缀 ---
-{
-  const collector = new MultilineCollector('END', '请解释以下代码：');
-  collector.addLine('function hello() {');
-  collector.addLine('  console.log("hi");');
-  collector.addLine('}');
-  collector.addLine('END');
-  const text = collector.getText();
-  test('带前缀文本', text.startsWith('请解释以下代码：'));
-  test('包含代码', text.includes('function hello()'));
-}
+  it('should return null for normal input', async () => {
+    const { detectHeredoc } = await load();
+    assert.strictEqual(detectHeredoc('just normal text'), null);
+    assert.strictEqual(detectHeredoc(''), null);
+  });
+});
 
-// --- 测试 4：空内容 ---
-{
-  const collector = new MultilineCollector('EOF');
-  collector.addLine('EOF');
-  test('空内容', collector.getText() === '');
-  test('空行数', collector.lineCount() === 0);
-}
+// ── MultilineCollector ──────────────────────────────────────────
 
-// --- 测试 5：终止符不在行首 ---
-{
-  const collector = new MultilineCollector('EOF');
-  collector.addLine('this is not EOF yet');
-  collector.addLine('  EOF  '); // trim 后匹配
-  test('终止符可有空格', collector.lineCount() === 1);
-}
+describe('MultilineCollector', () => {
+  it('should collect lines until delimiter', async () => {
+    const { MultilineCollector } = await load();
+    const collector = new MultilineCollector('EOF', 'prompt: ');
 
-// --- 测试 6：自定义终止符 ---
-{
-  const collector = new MultilineCollector('DONE');
-  collector.addLine('line 1');
-  collector.addLine('line 2');
-  test('DONE 未出现', !collector.addLine('still going'));
-  test('DONE 出现', collector.addLine('DONE'));
-  test('自定义终止符', collector.lineCount() === 3);
-}
+    assert.strictEqual(collector.isComplete(), false);
+    collector.addLine('line 1');
+    assert.strictEqual(collector.isComplete(), false);
+    collector.addLine('line 2');
+    assert.strictEqual(collector.isComplete(), false);
+    collector.addLine('EOF');
+    assert.strictEqual(collector.isComplete(), true);
 
-console.log(`\n=== 多行输入模式测试 ===`);
-console.log(`结果: ${passed} 通过, ${failed} 失败`);
-if (failed > 0) process.exit(1);
+    const result = collector.getResult();
+    assert.strictEqual(result, 'prompt: line 1\nline 2');
+  });
+
+  it('should handle empty body', async () => {
+    const { MultilineCollector } = await load();
+    const collector = new MultilineCollector('EOF', '');
+    collector.addLine('EOF');
+    assert.strictEqual(collector.isComplete(), true);
+    assert.strictEqual(collector.getResult(), '');
+  });
+
+  it('should preserve blank lines in body', async () => {
+    const { MultilineCollector } = await load();
+    const collector = new MultilineCollector('END', '');
+    collector.addLine('a');
+    collector.addLine('');
+    collector.addLine('b');
+    collector.addLine('END');
+
+    assert.strictEqual(collector.getResult(), 'a\n\nb');
+  });
+
+  it('should not match delimiter as substring', async () => {
+    const { MultilineCollector } = await load();
+    const collector = new MultilineCollector('EOF', '');
+    collector.addLine('this is not EOF yet');
+    assert.strictEqual(collector.isComplete(), false);
+    collector.addLine('EOF');
+    assert.strictEqual(collector.isComplete(), true);
+  });
+
+  it('should handle prefix with trailing content', async () => {
+    const { MultilineCollector } = await load();
+    const collector = new MultilineCollector('EOF', 'fix this code: ');
+    collector.addLine('function foo() {');
+    collector.addLine('  return 42;');
+    collector.addLine('}');
+    collector.addLine('EOF');
+
+    const result = collector.getResult();
+    assert.ok(result.startsWith('fix this code: '));
+    assert.ok(result.includes('function foo()'));
+    assert.ok(result.includes('return 42'));
+  });
+
+  it('should return line count', async () => {
+    const { MultilineCollector } = await load();
+    const collector = new MultilineCollector('EOF', '');
+    collector.addLine('a');
+    collector.addLine('b');
+    collector.addLine('c');
+    assert.strictEqual(collector.lineCount(), 3);
+    collector.addLine('EOF');
+    assert.strictEqual(collector.lineCount(), 3);
+  });
+});
