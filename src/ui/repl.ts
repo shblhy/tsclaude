@@ -47,6 +47,7 @@ import { ReviewDiffCollector, parseReviewTarget } from '../services/review_diff.
 import { WorkspaceManager, validateDirectory } from '../services/workspace_manager.js';
 import { EffortManager, parseEffortLevel, EFFORT_LEVELS } from '../services/effort_manager.js';
 import { collectBugReportInfo, formatBugReport, buildGitHubIssueUrl } from '../services/bug_report.js';
+import { StreamingHighlighter } from './syntax_highlight.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -446,6 +447,7 @@ export class REPL {
       const turnToolCalls: string[] = [];
       const toolStartTimes = new Map<string, number>();
       let partialText = '';
+      const streamHighlighter = new StreamingHighlighter();
       this.speedTracker.start();
       this.preventSleep.start();
       try {
@@ -509,7 +511,7 @@ export class REPL {
             spinner.stop();
             partialText += chunk;
             this.speedTracker.addChars(chunk.length);
-            process.stdout.write(chunk);
+            process.stdout.write(streamHighlighter.process(chunk));
           }
         }
       } catch (e: any) {
