@@ -33,6 +33,7 @@ import { SnippetStore } from './snippet_store.js';
 import { MacroStore } from './macro_store.js';
 import { simpleUnifiedDiff } from '../tools/edit_tool.js';
 import { ConfigStore } from '../infra/config_store.js';
+import { MemoryStore } from '../infra/memory_store.js';
 
 // ANSI 颜色（对应 Ink 的 <Text color="..."> 组件）
 /** 主题定义 */
@@ -209,6 +210,7 @@ export class REPL {
   private timerLaps: Array<{ name: string; elapsed: number }> = [];
   private profileTurns: Array<{ duration: number; toolCalls: string[] }> = [];
   private configStore: ConfigStore;
+  private memoryStore: MemoryStore;
   private config: Config;
   private bookmarks = new Map<string, { index: number; timestamp: number }>();
 
@@ -238,6 +240,7 @@ export class REPL {
     this.snippetStore = new SnippetStore();
     this.macroStore = new MacroStore();
     this.configStore = new ConfigStore();
+    this.memoryStore = new MemoryStore(path.join(histDir, 'memory'));
   }
 
   /** 连接配置的 MCP servers，注册工具到 ToolRegistry */
@@ -330,7 +333,7 @@ export class REPL {
           '/help', '/clear', '/compact', '/resume', '/history', '/sessions',
           '/search', '/undo', '/retry', '/export', '/diff', '/log', '/commit',
           '/branch', '/stash', '/model', '/config', '/alias', '/tools', '/mcp',
-          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/cost', '/status', '/run', '/quit',
+          '/doctor', '/context', '/grep', '/find', '/cat', '/env', '/token', '/bookmark', '/rename', '/pin', '/shell', '/template', '/cd', '/copy', '/stats', '/outline', '/todo', '/compare', '/snippet', '/timer', '/profile', '/macro', '/theme', '/watch', '/blame', '/freq', '/summarize', '/tag', '/tree', '/chart', '/replace', '/bench', '/size', '/dupfind', '/wc', '/head', '/tail', '/json', '/lint', '/diffstat', '/envcheck', '/base64', '/hash', '/count', '/deps', '/changelog', '/portcheck', '/httptest', '/think', '/cost', '/status', '/run', '/quit',
         ];
         const matches = commands.filter(c => c.startsWith(line));
         return [matches, line];
@@ -559,6 +562,7 @@ export class REPL {
             `    /changelog  Git 变更日志（/changelog [n]）`,
             `    /portcheck  端口占用检测（/portcheck 3000,8080）`,
             `    /httptest   HTTP 请求测试（/httptest [method] url）`,
+            `    /think      扩展思考模式（/think [off|budget]）`,
             `    /cost        显示 token 用量和预估费用`,
             `    /status      显示当前会话状态`,
             `    /run         执行脚本文件（每行一条消息）`,
@@ -893,6 +897,16 @@ export class REPL {
         this.handleHttptest(arg);
         break;
       }
+      case '/think': {
+        const arg = cmd.slice('/think'.length).trim();
+        this.handleThink(arg);
+        break;
+      }
+      case '/memory': {
+        const arg = cmd.slice('/memory'.length).trim();
+        this.handleMemory(arg);
+        break;
+      }
       case '/quit':
         this.shutdown();
         rl.close();
@@ -988,6 +1002,50 @@ export class REPL {
     } else {
       console.log(`${C.dim}共 ${found} 条匹配${C.reset}`);
     }
+  }
+
+  /** /think 命令：切换扩展思考模式 */
+  private handleThink(arg: string): void {
+    if (arg === 'off' || arg === '0') {
+      this.engine.setThinking(undefined);
+      console.log(`${C.dim}扩展思考已关闭${C.reset}`);
+      return;
+    }
+
+    if (!arg) {
+      // 显示当前状态
+      const current = this.engine.getThinking();
+      if (current) {
+        console.log(`${C.dim}扩展思考: 开启（budget: ${current.budget_tokens.toLocaleString()} tokens）${C.reset}`);
+      } else {
+        console.log(`${C.dim}扩展思考: 关闭${C.reset}`);
+        console.log(`${C.dim}用法: /think [budget] - 开启（默认 16000），/think off - 关闭${C.reset}`);
+      }
+      return;
+    }
+
+    const budget = parseInt(arg, 10);
+    if (isNaN(budget) || budget < 1024) {
+      // 预设级别
+      const presets: Record<string, number> = {
+        low: 5000,
+        medium: 16000,
+        high: 50000,
+        max: 128000,
+      };
+      if (arg in presets) {
+        this.engine.setThinking({ type: 'enabled', budget_tokens: presets[arg] });
+        console.log(`${C.dim}扩展思考已开启（${arg}: ${presets[arg].toLocaleString()} tokens）${C.reset}`);
+      } else {
+        console.log(`${C.dim}用法: /think [off|low|medium|high|max|<number>]${C.reset}`);
+        console.log(`${C.dim}预设: low=5000, medium=16000, high=50000, max=128000${C.reset}`);
+      }
+      return;
+    }
+
+    const clampedBudget = Math.min(Math.max(budget, 1024), 128000);
+    this.engine.setThinking({ type: 'enabled', budget_tokens: clampedBudget });
+    console.log(`${C.dim}扩展思考已开启（budget: ${clampedBudget.toLocaleString()} tokens）${C.reset}`);
   }
 
   /** /cost 命令：显示 token 用量和预估费用 */

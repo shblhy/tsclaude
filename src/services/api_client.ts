@@ -8,7 +8,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { MessageParam } from '@anthropic-ai/sdk/resources.js';
 
 export interface StreamChunk {
-  type: 'text' | 'tool_use' | 'raw_content' | 'usage';
+  type: 'text' | 'tool_use' | 'raw_content' | 'usage' | 'thinking' | 'thinking_delta';
   text?: string;
   id?: string;
   name?: string;
@@ -25,6 +25,7 @@ export interface StreamParams {
   maxTokens?: number;
   temperature?: number;
   topP?: number;
+  thinking?: { type: 'enabled'; budget_tokens: number };
   onRetry?: (attempt: number, delay: number, error: any) => void;
 }
 
@@ -76,6 +77,7 @@ export class APIClient {
       tools:      params.tools.length ? (params.tools as Anthropic.Tool[]) : undefined,
       ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
       ...(params.topP !== undefined ? { top_p: params.topP } : {}),
+      ...(params.thinking ? { thinking: params.thinking } : {}),
     });
 
     // 实时 yield 文本 delta（流式渲染）
@@ -85,6 +87,14 @@ export class APIClient {
         event.delta.type === 'text_delta'
       ) {
         yield { type: 'text', text: event.delta.text };
+      }
+      // 扩展思考：thinking block 开始
+      if (event.type === 'content_block_start' && (event.content_block as any).type === 'thinking') {
+        yield { type: 'thinking', text: '' };
+      }
+      // 扩展思考：thinking delta
+      if (event.type === 'content_block_delta' && (event.delta as any).type === 'thinking_delta') {
+        yield { type: 'thinking_delta', text: (event.delta as any).thinking };
       }
     }
 

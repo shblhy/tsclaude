@@ -102,6 +102,7 @@ export class QueryEngine {
   private _temperature?: number;
   private _topP?: number;
   private _maxTokensOverride?: number;
+  private _thinking?: { type: 'enabled'; budget_tokens: number };
 
   constructor(private config: Config, apiKey: string) {
     this.apiClient    = new APIClient(apiKey, config.baseUrl);
@@ -228,9 +229,14 @@ export class QueryEngine {
       maxTokens: this._maxTokensOverride ?? this.getMaxTokens(),
       temperature: this._temperature,
       topP: this._topP,
+      thinking: this._thinking,
       onRetry: this.onRetry,
     })) {
-      if (chunk.type === 'text' && chunk.text) {
+      if (chunk.type === 'thinking') {
+        yield '\n💭 思考中...\n';
+      } else if (chunk.type === 'thinking_delta' && chunk.text) {
+        yield chunk.text;
+      } else if (chunk.type === 'text' && chunk.text) {
         text += chunk.text;
         yield chunk.text;                    // 流式 yield 给 UI 层渲染
       } else if (chunk.type === 'raw_content' && chunk.content) {
@@ -425,6 +431,15 @@ export class QueryEngine {
 
   getMaxTokensOverride(): number | undefined {
     return this._maxTokensOverride;
+  }
+
+  /** 设置 extended thinking */
+  setThinking(value: { type: 'enabled'; budget_tokens: number } | undefined): void {
+    this._thinking = value;
+  }
+
+  getThinking(): { type: 'enabled'; budget_tokens: number } | undefined {
+    return this._thinking;
   }
 
   /** 恢复对话历史 */
