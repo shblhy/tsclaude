@@ -41,6 +41,8 @@ program
   .option('--temperature <n>',   'API temperature 参数（0-1）')
   .option('--top-p <n>',         'API top_p 参数（0-1）')
   .option('--verbose',            '调试模式：显示 API 和工具调用详情')
+  .option('--allowed-tools <tools>', '允许自动执行的工具列表（逗号分隔），如 Bash,Write,Edit')
+  .option('--dangerously-skip-permissions', '跳过所有权限检查（危险！仅用于可信环境）')
   .parse();
 
 const opts = program.opts<{
@@ -58,6 +60,8 @@ const opts = program.opts<{
   temperature?: string;
   topP?: string;
   verbose?:  boolean;
+  allowedTools?: string;
+  dangerouslySkipPermissions?: boolean;
 }>();
 
 /** 从 stdin 管道读取全部内容 */
@@ -99,6 +103,11 @@ async function main() {
   }
   if (opts.verbose) config.verbose = true;
   if (opts.dir) config.cwd = process.cwd();
+  if (opts.dangerouslySkipPermissions) config.permissionMode = 'bypassPermissions';
+  if (opts.allowedTools) {
+    const { parseAllowedTools } = await import('./tools/permissions.js');
+    config.allowedTools = parseAllowedTools(opts.allowedTools);
+  }
   if (opts.temperature) {
     const t = parseFloat(opts.temperature);
     if (!isNaN(t) && t >= 0 && t <= 1) config.temperature = t;

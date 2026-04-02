@@ -34,6 +34,8 @@ export interface Config {
   temperature?: number;
   /** API top_p 参数（0-1），undefined 表示使用 API 默认值 */
   topP?: number;
+  /** CLI --allowedTools 指定的工具列表，这些工具自动允许不询问 */
+  allowedTools?: string[];
 }
 
 export function loadConfig(): Config {

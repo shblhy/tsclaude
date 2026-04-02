@@ -14,14 +14,22 @@ export interface PermCheckResult {
   description: string;
 }
 
+/** 解析逗号分隔的工具名列表 */
+export function parseAllowedTools(input: string): string[] {
+  if (!input) return [];
+  return input.split(',').map(s => s.trim()).filter(Boolean);
+}
+
 export class PermissionChecker {
   /** 本次会话已授权的工具调用（对应 sessionPermissions） */
   private sessionAllowed = new Set<string>();
   private rules: PermissionRules;
+  private allowedTools: Set<string>;
 
   constructor(private config: Config) {
     const settingsPath = path.join(process.env['HOME'] || '/tmp', '.tsclaude', 'settings.json');
     this.rules = loadPermissionRules(settingsPath);
+    this.allowedTools = new Set(config.allowedTools ?? []);
   }
 
   check(tool: Tool, input: Record<string, unknown>): PermCheckResult {
@@ -32,6 +40,11 @@ export class PermissionChecker {
 
     // bypassPermissions：全部允许，不询问
     if (this.config.permissionMode === 'bypassPermissions') {
+      return { needAsk: false, description: '' };
+    }
+
+    // --allowedTools 指定的工具：自动允许
+    if (this.allowedTools.has(tool.name)) {
       return { needAsk: false, description: '' };
     }
 
