@@ -33,7 +33,8 @@ program
   .option('-o, --output <file>',  '将 -p 模式的输出写入文件')
   .option('-d, --dir <path>',     '指定工作目录')
   .option('-c, --continue',       '恢复上次会话继续对话')
-  .option('--json',               '流式 JSON 输出（JSONL 格式，需配合 -p）')
+  .option('--json',               '流式 JSON 输出（JSONL 格式，需配合 -p）（已废弃，请用 --output-format stream-json）')
+  .option('--output-format <format>', '输出格式: text（默认）, json, stream-json')
   .option('-s, --system <text>',  '自定义系统提示（注入到系统提示末尾）')
   .option('--max-turns <n>',     '最大工具调用轮数（默认 10）')
   .option('--verbose',            '调试模式：显示 API 和工具调用详情')
@@ -47,6 +48,7 @@ const opts = program.opts<{
   dir?:      string;
   continue?: boolean;
   json?:     boolean;
+  outputFormat?: string;
   system?:   string;
   maxTurns?: string;
   verbose?:  boolean;
@@ -100,13 +102,48 @@ async function main() {
 
   // ── 非交互管道模式（-p "prompt"）────────────────────────────
   if (opts.print) {
-    const { QueryEngine, chunkToJsonLine } = await import('./services/query_engine.js');
+    const { QueryEngine } = await import('./services/query_engine.js');
+    const { UsageInfo, ToolCallInfo, AskUserRequest } = await import('./services/query_engine.js');
+    const { PermissionRequest } = await import('./tools/base.js');
+    const { OutputFormatter, parseOutputFormat, formatExitCode } = await import('./services/output_format.js');
+
+    // 兼容旧的 --json 标志
+    let outputFormat = parseOutputFormat(opts.outputFormat);
+    if (opts.json && outputFormat === 'text') {
+      outputFormat = 'stream-json';
+    }
+
+    const formatter = new OutputFormatter(outputFormat, (line) => {
+      process.stdout.write(line + '\n');
+    });
+
     const engine = new QueryEngine(config, apiKey);
 
     // --system 注入自定义系统提示
     if (opts.system) {
       engine.addPin(opts.system);
     }
+
+    // 连接 MCP 服务器
+    const mcpClients: Array<import('./services/mcp.js').McpClient> = [];
+    if (Object.keys(config.mcpServers).length > 0) {
+      const { McpClient, McpToolAdapter } = await import('./services/mcp.js');
+      for (const [name, mcpConfig] of Object.entries(config.mcpServers)) {
+        try {
+          const client = new McpClient(name);
+          await client.connect(mcpConfig.command, mcpConfig.args ?? [], mcpConfig.env);
+          mcpClients.push(client);
+          const adapters = client.getTools().map(t => new McpToolAdapter(client, name, t));
+          engine.registerTools(adapters as any);
+        } catch (e: any) {
+          process.stderr.write(`MCP ${name} 连接失败: ${e.message}\n`);
+        }
+      }
+    }
+
+    // 发送 init 系统消息
+    formatter.onSystem('init', { model: config.model, cwd: config.cwd });
+    formatter.setSessionId(`print_${Date.now()}`);
 
     // 如果 stdin 不是 TTY，读取管道输入作为上下文
     let prompt = opts.print;
@@ -117,35 +154,62 @@ async function main() {
       }
     }
 
-    if (opts.json) {
-      // --json 模式：每个 chunk 输出为 JSONL
-      for await (const chunk of engine.submit(prompt)) {
-        process.stdout.write(chunkToJsonLine(chunk) + '\n');
-      }
-      process.stdout.write(JSON.stringify({ type: 'done' }) + '\n');
-    } else {
-      const chunks: string[] = [];
-      for await (const chunk of engine.submit(prompt)) {
-        if (typeof chunk === 'string') {
-          if (opts.output) {
-            chunks.push(chunk);
-          } else {
-            process.stdout.write(chunk);
-          }
-        }
-      }
+    const startTime = Date.now();
+    let totalInput = 0;
+    let totalOutput = 0;
 
-      if (opts.output) {
-        const fs = await import('node:fs');
-        const path = await import('node:path');
-        const fullPath = path.isAbsolute(opts.output) ? opts.output : path.join(process.cwd(), opts.output);
-        fs.writeFileSync(fullPath, chunks.join('') + '\n', 'utf-8');
-        console.error(`✓ 输出已写入: ${fullPath}`);
-      } else {
-        process.stdout.write('\n');
+    for await (const chunk of engine.submit(prompt)) {
+      if (typeof chunk === 'string') {
+        formatter.onText(chunk);
+        // text 模式同时直接输出到 stdout
+        if (outputFormat === 'text' && !opts.output) {
+          process.stdout.write(chunk);
+        }
+      } else if (chunk instanceof UsageInfo) {
+        totalInput += chunk.inputTokens;
+        totalOutput += chunk.outputTokens;
+        formatter.onUsage(chunk.inputTokens, chunk.outputTokens, chunk.cacheReadTokens, chunk.cacheCreationTokens);
+      } else if (chunk instanceof ToolCallInfo) {
+        formatter.onToolUse(chunk.toolName, chunk.args, chunk.phase, chunk.result);
+        if (chunk.phase === 'end' && chunk.result) {
+          formatter.onToolResult(`tool_${chunk.toolName}`, chunk.result, chunk.isError ?? false);
+        }
+      } else if (chunk instanceof PermissionRequest) {
+        formatter.onPermissionRequest(chunk.id, chunk.toolName, chunk.description);
+        // 非交互模式自动拒绝权限请求
+        engine.resolvePermission(chunk.id, 'deny');
       }
     }
-    process.exit(0);
+
+    formatter.setUsage(totalInput, totalOutput);
+    formatter.setDuration(Date.now() - startTime);
+
+    // 输出最终结果
+    switch (outputFormat) {
+      case 'text':
+        if (opts.output) {
+          const fs = await import('node:fs');
+          const p = await import('node:path');
+          const fullPath = p.isAbsolute(opts.output) ? opts.output : p.join(process.cwd(), opts.output);
+          fs.writeFileSync(fullPath, formatter.getTextResult() + '\n', 'utf-8');
+          process.stderr.write(`✓ 输出已写入: ${fullPath}\n`);
+        } else {
+          process.stdout.write('\n');
+        }
+        break;
+      case 'json':
+        process.stdout.write(JSON.stringify(formatter.getFinalJson()) + '\n');
+        break;
+      case 'stream-json':
+        formatter.finish();
+        break;
+    }
+
+    // 断开 MCP
+    for (const c of mcpClients) c.disconnect();
+
+    const exitCode = formatExitCode(formatter.getFinalJson().subtype);
+    process.exit(exitCode);
   }
 
   // ── 完整启动：交互式 REPL（第2层）───────────────────────────
