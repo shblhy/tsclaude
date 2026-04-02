@@ -30,6 +30,10 @@ export interface Config {
   verbose: boolean;
   /** hooks 配置：在特定事件时执行 shell 命令 */
   hooks: HooksConfig;
+  /** API temperature 参数（0-1），undefined 表示使用 API 默认值 */
+  temperature?: number;
+  /** API top_p 参数（0-1），undefined 表示使用 API 默认值 */
+  topP?: number;
 }
 
 export function loadConfig(): Config {

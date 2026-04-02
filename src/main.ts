@@ -38,6 +38,8 @@ program
   .option('--output-format <format>', '输出格式: text（默认）, json, stream-json')
   .option('-s, --system <text>',  '自定义系统提示（注入到系统提示末尾）')
   .option('--max-turns <n>',     '最大工具调用轮数（默认 10）')
+  .option('--temperature <n>',   'API temperature 参数（0-1）')
+  .option('--top-p <n>',         'API top_p 参数（0-1）')
   .option('--verbose',            '调试模式：显示 API 和工具调用详情')
   .parse();
 
@@ -53,6 +55,8 @@ const opts = program.opts<{
   outputFormat?: string;
   system?:   string;
   maxTurns?: string;
+  temperature?: string;
+  topP?: string;
   verbose?:  boolean;
 }>();
 
@@ -95,6 +99,14 @@ async function main() {
   }
   if (opts.verbose) config.verbose = true;
   if (opts.dir) config.cwd = process.cwd();
+  if (opts.temperature) {
+    const t = parseFloat(opts.temperature);
+    if (!isNaN(t) && t >= 0 && t <= 1) config.temperature = t;
+  }
+  if (opts.topP) {
+    const p = parseFloat(opts.topP);
+    if (!isNaN(p) && p >= 0 && p <= 1) config.topP = p;
+  }
 
   const apiKey = getApiKey();
   if (!apiKey) {
