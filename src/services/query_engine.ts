@@ -12,6 +12,7 @@
 import type { MessageParam } from '@anthropic-ai/sdk/resources.js';
 import type { Config } from '../infra/config.js';
 import { APIClient } from './api_client.js';
+import { sanitizeToolOutput as sanitize } from './output_sanitizer.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { PermissionChecker } from '../tools/permissions.js';
 import { PermissionRequest } from '../tools/base.js';
@@ -40,15 +41,27 @@ export class ToolCallInfo {
   ) {}
 }
 
-/** yield 类型：文本字符串 或 权限请求 或 token 用量 或 工具调用信息 */
-export type QueryChunk = string | PermissionRequest | UsageInfo | ToolCallInfo;
+/** yield 类型：文本字符串 或 权限请求 或 token 用量 或 工具调用信息 或 用户提问 */
+export class AskUserRequest {
+  constructor(
+    public readonly id: string,
+    public readonly question: string,
+    public readonly options?: Array<{ label: string; value: string }>,
+  ) {}
+}
+
+export type QueryChunk = string | PermissionRequest | UsageInfo | ToolCallInfo | AskUserRequest;
 
 const MAX_TOOL_OUTPUT = 8000;
 
-/** 截断超长工具输出，防止撑爆上下文 */
+/** 截断超长工具输出，防止撑爆上下文，并检测 prompt injection */
 export function truncateToolOutput(content: string): string {
-  if (content.length <= MAX_TOOL_OUTPUT) return content;
-  return content.slice(0, MAX_TOOL_OUTPUT) + `\n\n[输出已截断，共 ${content.length} 字符，显示前 ${MAX_TOOL_OUTPUT}]`;
+  let result = content;
+  if (result.length > MAX_TOOL_OUTPUT) {
+    result = result.slice(0, MAX_TOOL_OUTPUT) + `\n\n[输出已截断，共 ${content.length} 字符，显示前 ${MAX_TOOL_OUTPUT}]`;
+  }
+  const sanitized = sanitize(result);
+  return sanitized.content;
 }
 
 /** 将 QueryChunk 转为 JSON 行（供 --json 模式使用） */
@@ -83,6 +96,14 @@ export function chunkToJsonLine(chunk: QueryChunk): string {
       description: chunk.description,
     });
   }
+  if (chunk instanceof AskUserRequest) {
+    return JSON.stringify({
+      type: 'ask_user',
+      id: chunk.id,
+      question: chunk.question,
+      options: chunk.options,
+    });
+  }
   return JSON.stringify({ type: 'unknown', data: String(chunk) });
 }
 
@@ -94,6 +115,8 @@ export class QueryEngine {
   private messages:     MessageParam[] = [];
   /** 等待 UI 层填入的权限决策 */
   private pendingPerms = new Map<string, 'once' | 'session' | 'deny'>();
+  /** 等待 UI 层填入的用户回答 */
+  private pendingAskUser = new Map<string, string>();
   /** API 重试回调 */
   onRetry?: (attempt: number, delay: number, error: any) => void;
   /** 固定上下文（pin） */
@@ -308,6 +331,16 @@ export class QueryEngine {
     this.debug(`tool end: ${name} isError=${result.isError} content=${result.content.length}chars`);
     yield new ToolCallInfo(name, input, 'end', result.content, result.isError);
 
+    // AskUser 特殊处理：暂停等待用户回答
+    if (name === 'AskUser' && result.content.startsWith('[ASKUSER]')) {
+      const askId = id;
+      const options = (input['options'] as Array<{ label: string; value: string }>) ?? undefined;
+      yield new AskUserRequest(askId, String(input['question'] ?? ''), options);
+      const answer = await this.waitAskUser(askId);
+      // 将用户回答替换为工具结果
+      return { content: `用户回答: ${answer}`, isError: false };
+    }
+
     // PostToolUse hooks
     await this.hooksEngine.run('PostToolUse', { tool: name, input, output: result.content });
 
@@ -505,6 +538,25 @@ export class QueryEngine {
   /** UI 层在用户做出权限决策后调用此方法填入结果 */
   resolvePermission(id: string, decision: 'once' | 'session' | 'deny'): void {
     this.pendingPerms.set(id, decision);
+  }
+
+  /** UI 层在用户回答 AskUser 问题后调用此方法 */
+  resolveAskUser(id: string, answer: string): void {
+    this.pendingAskUser.set(id, answer);
+  }
+
+  private waitAskUser(id: string): Promise<string> {
+    return new Promise(resolve => {
+      const check = () => {
+        if (this.pendingAskUser.has(id)) {
+          resolve(this.pendingAskUser.get(id)!);
+          this.pendingAskUser.delete(id);
+        } else {
+          setTimeout(check, 50);
+        }
+      };
+      check();
+    });
   }
 
   private waitPermission(id: string): Promise<'once' | 'session' | 'deny'> {

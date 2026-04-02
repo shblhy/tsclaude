@@ -20,7 +20,7 @@ import * as net from 'node:net';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { QueryEngine } from '../services/query_engine.js';
-import { UsageInfo, ToolCallInfo } from '../services/query_engine.js';
+import { UsageInfo, ToolCallInfo, AskUserRequest } from '../services/query_engine.js';
 import { PermissionRequest } from '../tools/base.js';
 import { SessionStore } from '../services/session_store.js';
 import type { Config } from '../infra/config.js';
