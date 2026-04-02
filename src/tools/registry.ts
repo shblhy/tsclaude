@@ -3,9 +3,12 @@
  *
  * 对应 Claude Code 的 getTools() + Tool Registry
  * 负责工具注册、发现、Schema 序列化
+ *
+ * 新增：ToolSearch 集成，支持延迟加载和语义搜索
  */
 import type { Tool } from './base.js';
 import type { Config } from '../infra/config.js';
+import { ToolSearch } from '../services/tool_search.js';
 import { ReadTool } from './read_tool.js';
 import { BashTool } from './bash_tool.js';
 import { WriteTool } from './write_tool.js';
@@ -14,6 +17,7 @@ import { GlobTool } from './glob_tool.js';
 import { GrepTool } from './grep_tool.js';
 import { NotebookEditTool } from './notebook_edit_tool.js';
 import { WebFetchTool } from './web_fetch_tool.js';
+import { WebSearchTool } from './web_search_tool.js';
 import { ListFilesTool } from './listfiles_tool.js';
 import { EnvTool } from './env_tool.js';
 import { AskUserTool } from './askuser_tool.js';
@@ -24,6 +28,7 @@ import { AgentTool } from './agent_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
+  private search: ToolSearch | null = null;
 
   constructor(config: Config) {
     // 只读工具：始终注册
@@ -31,6 +36,7 @@ export class ToolRegistry {
     this.register(new GlobTool());
     this.register(new GrepTool());
     this.register(new WebFetchTool());
+    this.register(new WebSearchTool());
     this.register(new ListFilesTool());
     this.register(new EnvTool());
     this.register(new AskUserTool());
@@ -47,16 +53,27 @@ export class ToolRegistry {
       this.register(new EditTool());
       this.register(new NotebookEditTool());
     }
+
+    // 初始化工具搜索引擎
+    this.search = new ToolSearch([...this.tools.values()]);
   }
 
   register(tool: Tool): void {
     this.tools.set(tool.name, tool);
+    // 更新搜索引擎
+    if (this.search) {
+      this.search = new ToolSearch([...this.tools.values()]);
+    }
   }
 
   /** 动态注册 MCP 工具适配器（在 McpClient.connect() 后调用） */
   registerAll(tools: Tool[]): void {
     for (const t of tools) {
       this.tools.set(t.name, t);
+    }
+    // 更新搜索引擎
+    if (this.search) {
+      this.search = new ToolSearch([...this.tools.values()]);
     }
   }
 
@@ -77,7 +94,27 @@ export class ToolRegistry {
         count++;
       }
     }
+    // 更新搜索引擎
+    if (count > 0 && this.search) {
+      this.search = new ToolSearch([...this.tools.values()]);
+    }
     return count;
+  }
+
+  /**
+   * 搜索工具（基于关键词）
+   * 用于延迟加载场景：只返回相关工具
+   */
+  searchTools(query: string): Tool[] {
+    if (!this.search) return [...this.tools.values()];
+    return this.search.search(query);
+  }
+
+  /**
+   * 获取工具搜索引擎
+   */
+  getSearch(): ToolSearch | null {
+    return this.search;
   }
 
   /** 获取所有工具的详情列表 */
