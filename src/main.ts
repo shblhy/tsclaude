@@ -33,6 +33,7 @@ program
   .option('-o, --output <file>',  '将 -p 模式的输出写入文件')
   .option('-d, --dir <path>',     '指定工作目录')
   .option('-c, --continue',       '恢复上次会话继续对话')
+  .option('-r, --resume <id>',   '恢复指定会话（传入 session ID）')
   .option('--json',               '流式 JSON 输出（JSONL 格式，需配合 -p）（已废弃，请用 --output-format stream-json）')
   .option('--output-format <format>', '输出格式: text（默认）, json, stream-json')
   .option('-s, --system <text>',  '自定义系统提示（注入到系统提示末尾）')
@@ -47,6 +48,7 @@ const opts = program.opts<{
   output?:   string;
   dir?:      string;
   continue?: boolean;
+  resume?:   string;
   json?:     boolean;
   outputFormat?: string;
   system?:   string;
@@ -119,6 +121,32 @@ async function main() {
 
     const engine = new QueryEngine(config, apiKey);
 
+    // --continue / --resume: 恢复历史会话
+    const { SessionStore } = await import('./services/session_store.js');
+    const sessionStore = new SessionStore(config.cwd);
+    let sessionId = `print_${Date.now()}`;
+
+    if (opts.resume) {
+      // --resume <id>: 恢复指定会话
+      const messages = sessionStore.loadById(opts.resume);
+      if (!messages) {
+        process.stderr.write(`错误: 找不到会话 ${opts.resume}\n`);
+        process.exit(1);
+      }
+      engine.restoreMessages(messages);
+      sessionStore.switchTo(opts.resume);
+      sessionId = opts.resume;
+      process.stderr.write(`已恢复会话 ${opts.resume}（${messages.length} 条消息）\n`);
+    } else if (opts.continue) {
+      // --continue: 恢复最近会话
+      const latest = sessionStore.loadLatest();
+      if (latest) {
+        engine.restoreMessages(latest.messages);
+        sessionId = latest.meta.id;
+        process.stderr.write(`已恢复会话 ${latest.meta.id}（${latest.messages.length} 条消息）\n`);
+      }
+    }
+
     // --system 注入自定义系统提示
     if (opts.system) {
       engine.addPin(opts.system);
@@ -141,9 +169,8 @@ async function main() {
       }
     }
 
-    // 发送 init 系统消息
-    formatter.onSystem('init', { model: config.model, cwd: config.cwd });
-    formatter.setSessionId(`print_${Date.now()}`);
+    formatter.onSystem('init', { model: config.model, cwd: config.cwd, session_id: sessionId });
+    formatter.setSessionId(sessionId);
 
     // 如果 stdin 不是 TTY，读取管道输入作为上下文
     let prompt = opts.print;
@@ -183,6 +210,9 @@ async function main() {
 
     formatter.setUsage(totalInput, totalOutput);
     formatter.setDuration(Date.now() - startTime);
+
+    // 保存会话（供 --continue / --resume 恢复）
+    sessionStore.save(engine.getMessages());
 
     // 输出最终结果
     switch (outputFormat) {
