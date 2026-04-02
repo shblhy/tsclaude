@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "tsx src/main.ts",
     "bundle": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/tsclaude --banner:js='#!/usr/bin/env node' && chmod +x dist/tsclaude",
-    "build": "npm run bundle"
+    "build": "npm run bundle",
+    "test": "tsx --test src/**/*.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
