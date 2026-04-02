@@ -1,151 +1,224 @@
-/**
- * 测试：简单语法高亮
- */
+import * as assert from 'node:assert';
+import { describe, it } from 'node:test';
 
-let passed = 0, failed = 0;
-function test(name: string, ok: boolean) {
-  if (ok) { console.log(`  ✓ ${name}`); passed++; }
-  else    { console.log(`  ✗ ${name}`); failed++; }
+function stripAnsi(s: string): string {
+  return s.replace(/\x1b\[[0-9;]*m/g, '');
+}
+function hasAnsi(s: string): boolean {
+  return /\x1b\[/.test(s);
 }
 
-const RESET = '\x1b[0m';
-const KEYWORD = '\x1b[0;34m';   // 蓝色：关键字
-const STRING = '\x1b[0;33m';    // 黄色：字符串
-const COMMENT = '\x1b[2m';      // 暗色：注释
-const NUMBER = '\x1b[0;35m';    // 紫色：数字
-
-const TS_KEYWORDS = new Set([
-  'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while',
-  'class', 'extends', 'import', 'export', 'from', 'default', 'new', 'this',
-  'async', 'await', 'try', 'catch', 'throw', 'typeof', 'instanceof',
-  'interface', 'type', 'enum', 'implements', 'public', 'private', 'static',
-  'readonly', 'abstract', 'switch', 'case', 'break', 'continue',
-  'true', 'false', 'null', 'undefined', 'void', 'super',
-]);
-
-/** 简单语法高亮 */
-function highlightTS(line: string): string {
-  // 处理注释
-  if (line.trimStart().startsWith('//')) {
-    return `${COMMENT}${line}${RESET}`;
-  }
-
-  let result = '';
-  let i = 0;
-
-  while (i < line.length) {
-    // 字符串（单引号或双引号或反引号）
-    if (line[i] === "'" || line[i] === '"' || line[i] === '`') {
-      const quote = line[i];
-      let j = i + 1;
-      while (j < line.length && line[j] !== quote) {
-        if (line[j] === '\\') j++; // 跳过转义
-        j++;
-      }
-      j++; // 包含结束引号
-      result += `${STRING}${line.slice(i, j)}${RESET}`;
-      i = j;
-      continue;
-    }
-
-    // 行内注释
-    if (line[i] === '/' && line[i + 1] === '/') {
-      result += `${COMMENT}${line.slice(i)}${RESET}`;
-      break;
-    }
-
-    // 数字
-    if (/[0-9]/.test(line[i]) && (i === 0 || !/[a-zA-Z_]/.test(line[i - 1]))) {
-      let j = i;
-      while (j < line.length && /[0-9.]/.test(line[j])) j++;
-      result += `${NUMBER}${line.slice(i, j)}${RESET}`;
-      i = j;
-      continue;
-    }
-
-    // 标识符/关键字
-    if (/[a-zA-Z_]/.test(line[i])) {
-      let j = i;
-      while (j < line.length && /[a-zA-Z0-9_]/.test(line[j])) j++;
-      const word = line.slice(i, j);
-      if (TS_KEYWORDS.has(word)) {
-        result += `${KEYWORD}${word}${RESET}`;
-      } else {
-        result += word;
-      }
-      i = j;
-      continue;
-    }
-
-    result += line[i];
-    i++;
-  }
-
-  return result;
+async function load() {
+  return await import('../src/ui/syntax_highlight.js');
 }
 
-// --- 测试 1：关键字高亮 ---
-{
-  const result = highlightTS('const x = 1;');
-  test('const 高亮', result.includes(`${KEYWORD}const${RESET}`));
-}
+describe('highlightLine - TypeScript', () => {
+  it('should highlight keywords', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('const x = 42;', 'typescript');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'const x = 42;');
+  });
+  it('should highlight strings', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('const s = "hello";', 'typescript');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'const s = "hello";');
+  });
+  it('should highlight comments', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('// this is a comment', 'typescript');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), '// this is a comment');
+  });
+  it('should highlight numbers', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('const n = 3.14;', 'typescript');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'const n = 3.14;');
+  });
+  it('empty line returns empty', async () => {
+    const { highlightLine } = await load();
+    assert.strictEqual(highlightLine('', 'typescript'), '');
+  });
+  it('template string preserves text', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('const t = `hello ${name}`;', 'typescript');
+    assert.strictEqual(stripAnsi(r), 'const t = `hello ${name}`;');
+  });
+  it('inline comment', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('const x = 1; // note', 'typescript');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'const x = 1; // note');
+  });
+  it('plain identifiers no keyword color', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('myFunction(arg);', 'typescript');
+    assert.ok(!r.includes('\x1b[0;34m'));
+  });
+});
 
-// --- 测试 2：字符串高亮 ---
-{
-  const result = highlightTS("const s = 'hello';");
-  test('字符串高亮', result.includes(`${STRING}'hello'${RESET}`));
-}
+describe('highlightLine - Python', () => {
+  it('should highlight def', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('def foo(x):', 'python');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'def foo(x):');
+  });
+  it('should highlight # comment', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('# comment', 'python')));
+  });
+  it('should highlight True/False/None', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('x = True', 'python')));
+  });
+});
 
-// --- 测试 3：双引号字符串 ---
-{
-  const result = highlightTS('const s = "world";');
-  test('双引号高亮', result.includes(`${STRING}"world"${RESET}`));
-}
+describe('highlightLine - Bash', () => {
+  it('should highlight if/then', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('if [ -f file ]; then', 'bash');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'if [ -f file ]; then');
+  });
+  it('should highlight $VAR', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('echo $HOME', 'bash');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'echo $HOME');
+  });
+  it('should highlight # comment', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('# install deps', 'bash')));
+  });
+});
 
-// --- 测试 4：注释高亮 ---
-{
-  const result = highlightTS('  // this is a comment');
-  test('注释高亮', result.includes(`${COMMENT}`));
-}
+describe('highlightLine - JSON', () => {
+  it('should highlight key and string value', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('  "name": "tsclaude",', 'json');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), '  "name": "tsclaude",');
+  });
+  it('should highlight true/false/null', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('  "active": true,', 'json');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), '  "active": true,');
+  });
+  it('should highlight numbers', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('  "count": 42', 'json');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), '  "count": 42');
+  });
+});
 
-// --- 测试 5：行内注释 ---
-{
-  const result = highlightTS('const x = 1; // comment');
-  test('行内注释', result.includes(`${COMMENT}// comment${RESET}`));
-}
+describe('highlightLine - Go', () => {
+  it('should highlight func', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('func main() {', 'go');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'func main() {');
+  });
+  it('should highlight // comment', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('// package entry', 'go')));
+  });
+});
 
-// --- 测试 6：数字高亮 ---
-{
-  const result = highlightTS('const x = 42;');
-  test('数字高亮', result.includes(`${NUMBER}42${RESET}`));
-}
+describe('Language aliases', () => {
+  it('ts -> typescript', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('const x = 1;', 'ts')));
+  });
+  it('py -> python', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('def f(): pass', 'py')));
+  });
+  it('sh -> bash', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('echo hello', 'sh')));
+  });
+  it('js -> javascript', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('var x = 1;', 'js')));
+  });
+  it('jsx/tsx', async () => {
+    const { highlightLine } = await load();
+    assert.ok(hasAnsi(highlightLine('const C = () => null;', 'jsx')));
+    assert.ok(hasAnsi(highlightLine('const C = () => null;', 'tsx')));
+  });
+  it('unknown lang uses generic', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('x = 42', 'rust');
+    assert.ok(hasAnsi(r));
+    assert.strictEqual(stripAnsi(r), 'x = 42');
+  });
+});
 
-// --- 测试 7：多关键字 ---
-{
-  const result = highlightTS('if (x) return true;');
-  test('if 高亮', result.includes(`${KEYWORD}if${RESET}`));
-  test('return 高亮', result.includes(`${KEYWORD}return${RESET}`));
-  test('true 高亮', result.includes(`${KEYWORD}true${RESET}`));
-}
+describe('highlightCodeBlock', () => {
+  it('should highlight each line', async () => {
+    const { highlightCodeBlock } = await load();
+    const r = highlightCodeBlock('const x = 1;\nconst y = "hi";\n// done', 'typescript');
+    const lines = r.split('\n');
+    assert.strictEqual(lines.length, 3);
+    for (const l of lines) assert.ok(hasAnsi(l));
+  });
+  it('empty returns empty', async () => {
+    const { highlightCodeBlock } = await load();
+    assert.strictEqual(highlightCodeBlock('', 'ts'), '');
+  });
+});
 
-// --- 测试 8：普通标识符不高亮 ---
-{
-  const result = highlightTS('myFunction(arg);');
-  test('普通标识符', !result.includes(KEYWORD));
-}
+describe('StreamingHighlighter', () => {
+  it('should detect and highlight code blocks', async () => {
+    const { StreamingHighlighter } = await load();
+    const sh = new StreamingHighlighter();
+    const r0 = sh.process('Here is code:\n');
+    sh.process('```typescript\n');
+    const r2 = sh.process('const x = 42;\n');
+    sh.process('```\n');
+    const r4 = sh.process('Done.\n');
+    assert.ok(!hasAnsi(r0));
+    assert.ok(hasAnsi(r2));
+    assert.strictEqual(stripAnsi(r4).trim(), 'Done.');
+  });
+  it('should track current language', async () => {
+    const { StreamingHighlighter } = await load();
+    const sh = new StreamingHighlighter();
+    sh.process('```json\n');
+    assert.strictEqual(sh.currentLanguage, 'json');
+    sh.process('{"a": 1}\n```\n');
+    assert.strictEqual(sh.currentLanguage, '');
+  });
+  it('non-code passes through', async () => {
+    const { StreamingHighlighter } = await load();
+    const sh = new StreamingHighlighter();
+    assert.strictEqual(sh.process('Hello world\n'), 'Hello world\n');
+  });
+  it('multiple code blocks', async () => {
+    const { StreamingHighlighter } = await load();
+    const sh = new StreamingHighlighter();
+    sh.process('```typescript\nconst a = 1;\n```\n');
+    const r = sh.process('```python\ndef b():\n  pass\n```\n');
+    assert.ok(hasAnsi(r));
+  });
+});
 
-// --- 测试 9：空行 ---
-{
-  const result = highlightTS('');
-  test('空行', result === '');
-}
-
-// --- 测试 10：转义字符串 ---
-{
-  const result = highlightTS("const s = 'it\\'s';");
-  test('转义字符串', result.includes(STRING));
-}
-
-console.log(`\n=== 语法高亮测试 ===`);
-console.log(`结果: ${passed} 通过, ${failed} 失败`);
-if (failed > 0) process.exit(1);
+describe('ANSI integrity', () => {
+  it('resets match color starts', async () => {
+    const { highlightLine } = await load();
+    const r = highlightLine('const x = "hello"; // comment', 'typescript');
+    const starts = (r.match(/\x1b\[\d+(?:;\d+)*m/g) || []).filter(m => m !== '\x1b[0m');
+    const resets = (r.match(/\x1b\[0m/g) || []);
+    assert.ok(resets.length >= starts.length);
+  });
+  it('stripAnsi restores original', async () => {
+    const { highlightLine } = await load();
+    const orig = 'async function fetchData(url: string): Promise<Response> {';
+    assert.strictEqual(stripAnsi(highlightLine(orig, 'typescript')), orig);
+  });
+});
