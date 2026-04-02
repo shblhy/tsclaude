@@ -6,6 +6,7 @@
  */
 import { execSync } from 'node:child_process';
 import type { Tool, ToolResult } from './base.js';
+import { getDestructiveCommandWarning } from '../services/command_safety.js';
 
 export class BashTool implements Tool {
   readonly name = 'Bash';
@@ -25,7 +26,16 @@ export class BashTool implements Tool {
 
   describeAction(input: Record<string, unknown>): string {
     const cmd = String(input['command'] || '').slice(0, 80);
+    const warning = getDestructiveCommandWarning(String(input['command'] || ''));
+    if (warning) {
+      return `执行命令: ${cmd}\n  ⚠ ${warning}`;
+    }
     return `执行命令: ${cmd}`;
+  }
+
+  /** 获取破坏性命令警告（供权限检查器使用） */
+  getDestructiveWarning(input: Record<string, unknown>): string | null {
+    return getDestructiveCommandWarning(String(input['command'] || ''));
   }
 
   execute(input: Record<string, unknown>): ToolResult {
