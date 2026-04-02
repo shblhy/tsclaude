@@ -142,3 +142,77 @@ function countLinesAfter(content: string, offset: number): number {
   }
   return count;
 }
+
+// ── 数字 / Token / 时间格式化 ──────────────────────────────
+
+/**
+ * 格式化毫秒为秒（保留 1 位小数）
+ * @example formatSecondsShort(1234) → "1.2s"
+ */
+export function formatSecondsShort(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+/**
+ * 格式化数字为紧凑形式（1k, 1.5m 等）
+ * 小于 1000 的数字保持原样
+ * @example formatNumber(1500) → "1.5k"
+ */
+export function formatNumber(n: number): string {
+  if (n < 1000) {
+    return String(n);
+  }
+  // 使用 Intl.NumberFormat 的 compact notation
+  const formatter = new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+    minimumFractionDigits: n >= 1000 ? 1 : 0,
+  });
+  return formatter.format(n).toLowerCase();
+}
+
+/**
+ * 格式化 token 数量（整千时去掉 .0）
+ * @example formatTokens(1000) → "1k", formatTokens(1500) → "1.5k"
+ */
+export function formatTokens(count: number): string {
+  return formatNumber(count).replace('.0', '');
+}
+
+interface RelativeTimeOptions {
+  now?: Date;
+}
+
+/**
+ * 格式化相对时间（紧凑 narrow 风格）
+ * @example formatRelativeTime(10秒前) → "10s ago"
+ */
+export function formatRelativeTime(
+  date: Date,
+  options: RelativeTimeOptions = {},
+): string {
+  const now = options.now ?? new Date();
+  const diffMs = date.getTime() - now.getTime();
+  const diffSec = Math.trunc(diffMs / 1000);
+
+  const intervals: Array<{ unit: string; seconds: number }> = [
+    { unit: 'y', seconds: 31536000 },
+    { unit: 'mo', seconds: 2592000 },
+    { unit: 'w', seconds: 604800 },
+    { unit: 'd', seconds: 86400 },
+    { unit: 'h', seconds: 3600 },
+    { unit: 'm', seconds: 60 },
+    { unit: 's', seconds: 1 },
+  ];
+
+  for (const { unit, seconds } of intervals) {
+    if (Math.abs(diffSec) >= seconds) {
+      const value = Math.trunc(diffSec / seconds);
+      return diffSec < 0
+        ? `${Math.abs(value)}${unit} ago`
+        : `in ${value}${unit}`;
+    }
+  }
+
+  return diffSec <= 0 ? '0s ago' : 'in 0s';
+}
