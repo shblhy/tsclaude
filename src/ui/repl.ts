@@ -538,6 +538,7 @@ export class REPL {
             `    /tools       列出所有可用工具`,
             `    /mcp         MCP 服务器管理`,
             `    /doctor      诊断环境配置`,
+            `    /init        初始化项目（创建 .tsclaude/settings.json 和 CLAUDE.md）`,
             ``,
             `  ${C.assist}其他:${C.reset}`,
             `    /context     将文件内容添加到对话上下文`,
