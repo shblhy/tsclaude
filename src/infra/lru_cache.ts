@@ -11,23 +11,29 @@
 export interface LRUCacheOptions {
   /** TTL（毫秒），undefined 表示无过期 */
   ttlMs?: number;
+  /** 最大总大小（字节），undefined 表示无限制 */
+  maxSizeBytes?: number;
+  /** 大小计算函数 */
+  sizeCalculation?: (value: any) => number;
 }
 
 interface CacheEntry<V> {
   value: V;
   createdAt: number;
+  size: number;
 }
 
 export class LRUCache<V> {
   private cache = new Map<string, CacheEntry<V>>();
-  private capacity: number;
-  private ttlMs?: number;
+  public readonly capacity: number;
+  public readonly options: LRUCacheOptions;
   private _hits = 0;
   private _misses = 0;
+  public totalSize = 0;
 
   constructor(capacity: number, options: LRUCacheOptions = {}) {
     this.capacity = capacity;
-    this.ttlMs = options.ttlMs;
+    this.options = options;
   }
 
   get size(): number {
@@ -43,8 +49,9 @@ export class LRUCache<V> {
     }
 
     // TTL 检查
-    if (this.ttlMs !== undefined && Date.now() - entry.createdAt >= this.ttlMs) {
+    if (this.options.ttlMs !== undefined && Date.now() - entry.createdAt >= this.options.ttlMs) {
       this.cache.delete(key);
+      this.totalSize -= entry.size;
       this._misses++;
       return undefined;
     }
@@ -58,27 +65,48 @@ export class LRUCache<V> {
 
   /** 设置值 */
   set(key: string, value: V): void {
+    const size = this.options.sizeCalculation ? this.options.sizeCalculation(value) : 1;
+
     // 已存在则先删除（用于更新位置）
     if (this.cache.has(key)) {
+      const old = this.cache.get(key)!;
+      this.totalSize -= old.size;
       this.cache.delete(key);
     }
 
     // 容量检查：淘汰最久未使用（Map 的第一个元素）
     while (this.cache.size >= this.capacity) {
       const firstKey = this.cache.keys().next().value;
-      if (firstKey !== undefined) this.cache.delete(firstKey);
-      else break;
+      if (firstKey !== undefined) {
+        const entry = this.cache.get(firstKey)!;
+        this.totalSize -= entry.size;
+        this.cache.delete(firstKey);
+      } else break;
     }
 
-    this.cache.set(key, { value, createdAt: Date.now() });
+    // 大小检查：淘汰直到总大小满足限制
+    if (this.options.maxSizeBytes !== undefined) {
+      while (this.totalSize + size > this.options.maxSizeBytes && this.cache.size > 0) {
+        const firstKey = this.cache.keys().next().value;
+        if (firstKey !== undefined) {
+          const entry = this.cache.get(firstKey)!;
+          this.totalSize -= entry.size;
+          this.cache.delete(firstKey);
+        } else break;
+      }
+    }
+
+    this.cache.set(key, { value, createdAt: Date.now(), size });
+    this.totalSize += size;
   }
 
   /** 是否存在 */
   has(key: string): boolean {
     if (!this.cache.has(key)) return false;
-    if (this.ttlMs !== undefined) {
+    if (this.options.ttlMs !== undefined) {
       const entry = this.cache.get(key)!;
-      if (Date.now() - entry.createdAt >= this.ttlMs) {
+      if (Date.now() - entry.createdAt >= this.options.ttlMs) {
+        this.totalSize -= entry.size;
         this.cache.delete(key);
         return false;
       }
@@ -88,19 +116,33 @@ export class LRUCache<V> {
 
   /** 删除 */
   delete(key: string): boolean {
+    const entry = this.cache.get(key);
+    if (entry) {
+      this.totalSize -= entry.size;
+    }
     return this.cache.delete(key);
   }
 
   /** 清空 */
   clear(): void {
     this.cache.clear();
+    this.totalSize = 0;
     this._hits = 0;
     this._misses = 0;
   }
 
   /** 所有键 */
-  keys(): string[] {
-    return [...this.cache.keys()];
+  keys(): IterableIterator<string> {
+    return this.cache.keys();
+  }
+
+  /** 所有条目 */
+  entries(): IterableIterator<[string, V]> {
+    const entries: Array<[string, V]> = [];
+    for (const [key, entry] of this.cache.entries()) {
+      entries.push([key, entry.value]);
+    }
+    return entries[Symbol.iterator]();
   }
 
   /** 统计 */
