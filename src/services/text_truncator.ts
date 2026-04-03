@@ -10,7 +10,7 @@ export class TextTruncator {
     if (maxLength === 0) return '';
 
     const truncateAt = maxLength - suffix.length;
-    if (truncateAt <= 0) return suffix.slice(0, maxLength);
+    if (truncateAt <= 0) return text.slice(0, maxLength);
 
     return text.slice(0, truncateAt) + suffix;
   }
@@ -20,8 +20,8 @@ export class TextTruncator {
     if (lines.length <= maxLines) return text;
 
     const omitted = lines.length - maxLines;
-    const kept = lines.slice(0, maxLines);
-    return kept.join('\n') + `\n... (${omitted} more lines omitted)`;
+    const kept = lines.slice(0, maxLines - 1);
+    return [...kept, `... (${omitted} more lines omitted)`].join('\n');
   }
 
   isTruncationNeeded(text: string, maxLength: number): boolean {
