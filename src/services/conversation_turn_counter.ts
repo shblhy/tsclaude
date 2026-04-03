@@ -1,73 +1,27 @@
 /**
- * 第3层：服务层 - 对话轮次计数器
+ * ConversationTurnCounter - 对话轮次计数器
  *
- * 对应 Claude Code 内部对话轮次跟踪逻辑
- * 跟踪 user/assistant 交替轮数，统计多轮对话状态
+ * 追踪 AI 对话的轮次编号，判断是否为首轮、奇偶轮、
+ * 是否达到最大轮次限制。
  */
-
-export type TurnRole = 'user' | 'assistant';
-
-export interface TurnMetadata {
-  hasToolUse?: boolean;
-  [key: string]: unknown;
-}
-
-export interface TurnEntry {
-  role: TurnRole;
-  turnNumber: number;
-  timestamp: number;
-  metadata?: TurnMetadata;
-}
-
 export class ConversationTurnCounter {
-  private _entries: TurnEntry[] = [];
+  private turn: number = 0;
+  private maxTurns: number | null;
 
-  get turnCount(): number {
-    return this._entries.length;
+  constructor(maxTurns?: number) {
+    this.maxTurns = maxTurns ?? null;
   }
 
-  get currentTurnNumber(): number {
-    return this._entries.length;
-  }
+  getTurn(): number { return this.turn; }
+  isFirst(): boolean { return this.turn === 0; }
+  isEven(): boolean { return this.turn % 2 === 0; }
+  isOdd(): boolean { return this.turn % 2 !== 0; }
 
-  get lastRole(): TurnRole | null {
-    if (this._entries.length === 0) return null;
-    return this._entries[this._entries.length - 1].role;
-  }
+  increment(): void { this.turn++; }
+  reset(): void { this.turn = 0; }
 
-  get isAlternating(): boolean {
-    for (let i = 1; i < this._entries.length; i++) {
-      if (this._entries[i].role === this._entries[i - 1].role) return false;
-    }
-    return true;
-  }
-
-  get userTurns(): number {
-    return this._entries.filter(e => e.role === 'user').length;
-  }
-
-  get assistantTurns(): number {
-    return this._entries.filter(e => e.role === 'assistant').length;
-  }
-
-  get toolUseTurns(): number {
-    return this._entries.filter(e => e.metadata?.hasToolUse === true).length;
-  }
-
-  get entries(): TurnEntry[] {
-    return [...this._entries];
-  }
-
-  addTurn(role: TurnRole, metadata?: TurnMetadata): void {
-    this._entries.push({
-      role,
-      turnNumber: this._entries.length + 1,
-      timestamp: Date.now(),
-      metadata,
-    });
-  }
-
-  reset(): void {
-    this._entries = [];
+  hasReachedLimit(): boolean {
+    if (this.maxTurns === null) return false;
+    return this.turn >= this.maxTurns;
   }
 }
