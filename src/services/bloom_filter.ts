@@ -1,87 +1,91 @@
 /**
  * BloomFilter - 布隆过滤器
  *
- * 概率型数据结构，用于高效判断元素是否可能存在于集合中。
- * - 无假阴性：若元素已添加，mightContain 必定返回 true
- * - 允许假阳性：未添加的元素有一定概率返回 true
+ * 概率性数据结构，用于快速判断元素是否"可能存在"（可能误报）
+ * 或"绝对不存在"（不会漏报）。适合大规模去重场景。
  */
 
 export class BloomFilter {
-  private bits: Uint8Array;
-  private bitSize: number;
-  private hashCount: number;
-  private _size = 0;
+  private readonly bits: Uint8Array;
+  private readonly size: number;
+  private readonly hashCount: number;
+  private itemCount: number = 0;
 
-  constructor(bitSize: number, hashCount: number) {
-    this.bitSize = bitSize;
+  constructor(size: number = 1024, hashCount: number = 3) {
+    this.size = size;
     this.hashCount = hashCount;
-    this.bits = new Uint8Array(Math.ceil(bitSize / 8));
+    this.bits = new Uint8Array(Math.ceil(size / 8));
   }
 
   /** 添加元素 */
   add(item: string): void {
-    for (const pos of this.positions(item)) {
+    for (const pos of this.getPositions(item)) {
       this.setBit(pos);
     }
-    this._size++;
+    this.itemCount++;
   }
 
-  /** 检查元素是否可能存在（可能有假阳性，无假阴性） */
+  /** 判断元素是否可能存在（true=可能存在，false=绝对不存在） */
   mightContain(item: string): boolean {
-    for (const pos of this.positions(item)) {
-      if (!this.getBit(pos)) return false;
-    }
-    return true;
+    return this.getPositions(item).every(pos => this.getBit(pos));
   }
 
-  /** 返回已添加的元素数量 */
-  size(): number {
-    return this._size;
+  /** 获取已添加的元素数量（估算） */
+  getItemCount(): number {
+    return this.itemCount;
+  }
+
+  /** 获取当前填充率（0-1） */
+  getFillRate(): number {
+    let setBits = 0;
+    for (let i = 0; i < this.bits.length; i++) {
+      let b = this.bits[i];
+      while (b) {
+        setBits += b & 1;
+        b >>= 1;
+      }
+    }
+    return setBits / this.size;
   }
 
   /** 清空过滤器 */
   clear(): void {
     this.bits.fill(0);
-    this._size = 0;
+    this.itemCount = 0;
   }
 
-  /** 估算当前假阳性率 */
-  estimatedFalsePositiveRate(): number {
-    // (1 - e^(-k*n/m))^k
-    const k = this.hashCount;
-    const n = this._size;
-    const m = this.bitSize;
-    return Math.pow(1 - Math.exp((-k * n) / m), k);
-  }
-
-  /** 计算给定字符串的 hashCount 个 bit 位置 */
-  private positions(item: string): number[] {
-    const result: number[] = [];
+  private getPositions(item: string): number[] {
+    const positions: number[] = [];
+    let h1 = this.hash1(item);
+    let h2 = this.hash2(item);
     for (let i = 0; i < this.hashCount; i++) {
-      result.push(this.hash(item, i) % this.bitSize);
+      positions.push(((h1 + i * h2) >>> 0) % this.size);
     }
-    return result;
+    return positions;
   }
 
-  /** 简单多项式哈希（seed 使每次哈希不同） */
-  private hash(str: string, seed: number): number {
-    let h = seed * 0x811c9dc5;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = (Math.imul(h, 0x01000193) >>> 0);
+  private hash1(s: string): number {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
     }
     return h >>> 0;
   }
 
+  private hash2(s: string): number {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) {
+      h = Math.imul(h, 33) ^ s.charCodeAt(i);
+    }
+    return (h >>> 0) || 1;
+  }
+
   private setBit(pos: number): void {
-    const idx = Math.floor(pos / 8);
-    const bit = pos % 8;
-    this.bits[idx] |= 1 << bit;
+    this.bits[Math.floor(pos / 8)] |= 1 << (pos % 8);
   }
 
   private getBit(pos: number): boolean {
-    const idx = Math.floor(pos / 8);
-    const bit = pos % 8;
-    return (this.bits[idx] & (1 << bit)) !== 0;
+    return (this.bits[Math.floor(pos / 8)] & (1 << (pos % 8))) !== 0;
   }
 }
