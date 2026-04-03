@@ -1,133 +1,81 @@
-/**
- * StateMachine 测试
- *
- * 运行: npx tsx src/services/state_machine.test.ts
- */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { StateMachine } from './state_machine.ts';
 
-import { StateMachine } from './state_machine.js';
+type TrafficState = 'red' | 'yellow' | 'green';
+type TrafficEvent = 'timer' | 'emergency';
 
-// ─── 测试用例 ────────────────────────────────────────────────────────
-
-function testBasicTransition() {
-  const machine = new StateMachine('idle', {
-    idle: { start: 'running' },
-    running: { stop: 'idle' },
-  });
-
-  assert(machine.getState() === 'idle', 'should start in idle state');
-
-  machine.transition('start');
-  assert(machine.getState() === 'running', 'should transition to running');
-
-  machine.transition('stop');
-  assert(machine.getState() === 'idle', 'should transition back to idle');
-
-  console.log('✓ testBasicTransition');
-}
-
-function testInvalidTransition() {
-  const machine = new StateMachine('idle', {
-    idle: { start: 'running' },
-    running: { stop: 'idle' },
-  });
-
-  let threw = false;
-  try {
-    machine.transition('stop');
-  } catch (e) {
-    threw = true;
+describe('StateMachine', () => {
+  function makeTrafficLight() {
+    return new StateMachine<TrafficState, TrafficEvent>('red', [
+      { from: 'red', event: 'timer', to: 'green' },
+      { from: 'green', event: 'timer', to: 'yellow' },
+      { from: 'yellow', event: 'timer', to: 'red' },
+      { from: 'green', event: 'emergency', to: 'red' },
+    ]);
   }
 
-  assert(threw === true, 'should throw on invalid transition');
-  assert(machine.getState() === 'idle', 'should remain in idle state');
-
-  console.log('✓ testInvalidTransition');
-}
-
-function testOnEnter() {
-  let entered = '';
-  const machine = new StateMachine('idle', {
-    idle: { start: 'running' },
-    running: { stop: 'idle' },
+  it('starts in initial state', () => {
+    const sm = makeTrafficLight();
+    assert.equal(sm.getState(), 'red');
   });
 
-  machine.onEnter('running', () => {
-    entered = 'running';
+  it('transitions on valid event', () => {
+    const sm = makeTrafficLight();
+    assert.equal(sm.dispatch('timer'), true);
+    assert.equal(sm.getState(), 'green');
   });
 
-  machine.transition('start');
-  assert(entered === 'running', 'should call onEnter callback');
-
-  console.log('✓ testOnEnter');
-}
-
-function testOnExit() {
-  let exited = '';
-  const machine = new StateMachine('idle', {
-    idle: { start: 'running' },
-    running: { stop: 'idle' },
+  it('returns false for invalid event', () => {
+    const sm = makeTrafficLight();
+    assert.equal(sm.dispatch('emergency'), false);
+    assert.equal(sm.getState(), 'red');
   });
 
-  machine.onExit('idle', () => {
-    exited = 'idle';
+  it('follows full cycle', () => {
+    const sm = makeTrafficLight();
+    sm.dispatch('timer'); // red -> green
+    sm.dispatch('timer'); // green -> yellow
+    sm.dispatch('timer'); // yellow -> red
+    assert.equal(sm.getState(), 'red');
   });
 
-  machine.transition('start');
-  assert(exited === 'idle', 'should call onExit callback');
-
-  console.log('✓ testOnExit');
-}
-
-function testCanTransition() {
-  const machine = new StateMachine('idle', {
-    idle: { start: 'running' },
-    running: { stop: 'idle' },
+  it('can() checks if event is available', () => {
+    const sm = makeTrafficLight();
+    assert.equal(sm.can('timer'), true);
+    assert.equal(sm.can('emergency'), false);
   });
 
-  assert(machine.canTransition('start') === true, 'should allow valid transition');
-  assert(machine.canTransition('stop') === false, 'should not allow invalid transition');
-
-  console.log('✓ testCanTransition');
-}
-
-function testMultipleTransitions() {
-  const machine = new StateMachine('idle', {
-    idle: { start: 'running', pause: 'paused' },
-    running: { stop: 'idle', pause: 'paused' },
-    paused: { resume: 'running', stop: 'idle' },
+  it('availableEvents lists valid events', () => {
+    const sm = makeTrafficLight();
+    sm.dispatch('timer'); // now green
+    const events = sm.availableEvents().sort();
+    assert.deepEqual(events, ['emergency', 'timer']);
   });
 
-  machine.transition('start');
-  assert(machine.getState() === 'running', 'should be running');
+  it('records history', () => {
+    const sm = makeTrafficLight();
+    sm.dispatch('timer');
+    const h = sm.getHistory();
+    assert.equal(h.length, 1);
+    assert.equal(h[0].from, 'red');
+    assert.equal(h[0].to, 'green');
+  });
 
-  machine.transition('pause');
-  assert(machine.getState() === 'paused', 'should be paused');
+  it('calls action on transition', () => {
+    let called = false;
+    const sm = new StateMachine<'a' | 'b', 'go'>('a', [
+      { from: 'a', event: 'go', to: 'b', action: () => { called = true; } }
+    ]);
+    sm.dispatch('go');
+    assert.equal(called, true);
+  });
 
-  machine.transition('resume');
-  assert(machine.getState() === 'running', 'should be running again');
-
-  console.log('✓ testMultipleTransitions');
-}
-
-// ─── 运行测试 ────────────────────────────────────────────────────────
-
-function assert(condition: boolean, message: string) {
-  if (!condition) throw new Error(`Assertion failed: ${message}`);
-}
-
-function runTests() {
-  try {
-    testBasicTransition();
-    testInvalidTransition();
-    testOnEnter();
-    testOnExit();
-    testCanTransition();
-    testMultipleTransitions();
-    console.log('\n✅ All tests passed');
-  } catch (err) {
-    console.error('\n❌ Test failed:', err);
-    process.exit(1);
-  }
-}
-
-runTests();
+  it('guard prevents transition', () => {
+    const sm = new StateMachine<'a' | 'b', 'go'>('a', [
+      { from: 'a', event: 'go', to: 'b', guard: () => false }
+    ]);
+    assert.equal(sm.dispatch('go'), false);
+    assert.equal(sm.getState(), 'a');
+  });
+});
