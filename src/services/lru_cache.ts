@@ -1,125 +1,63 @@
 /**
- * 第3层：服务层 - LRU 缓存
+ * LRUCache - 最近最少使用缓存
  *
- * 最近最少使用（Least Recently Used）缓存：
- * - 固定容量
- * - 自动淘汰最久未使用的项
- * - O(1) 读写性能
- * - 使用双向链表 + Map 实现
+ * 基于 Map（插入顺序）实现 O(1) 访问的 LRU 缓存。
+ * 当容量满时自动淘汰最久未访问的条目。
  */
 
-export interface LRUCacheOptions {
-  maxSize: number;
-}
-
-class ListNode<K, V> {
-  constructor(
-    public key: K,
-    public value: V,
-    public prev: ListNode<K, V> | null = null,
-    public next: ListNode<K, V> | null = null,
-  ) {}
-}
-
 export class LRUCache<K, V> {
-  private maxSize: number;
-  private cache = new Map<K, ListNode<K, V>>();
-  private head: ListNode<K, V> | null = null;
-  private tail: ListNode<K, V> | null = null;
+  private readonly capacity: number;
+  private cache: Map<K, V>;
 
-  constructor(options: LRUCacheOptions) {
-    this.maxSize = options.maxSize;
+  constructor(capacity: number) {
+    if (capacity <= 0) throw new Error('Capacity must be positive');
+    this.capacity = capacity;
+    this.cache = new Map();
   }
 
+  /** 获取值，并将其移到最近使用位置 */
   get(key: K): V | undefined {
-    const node = this.cache.get(key);
-    if (!node) return undefined;
-
-    this.moveToFront(node);
-    return node.value;
+    if (!this.cache.has(key)) return undefined;
+    const value = this.cache.get(key)!;
+    // 重新插入以更新访问顺序
+    this.cache.delete(key);
+    this.cache.set(key, value);
+    return value;
   }
 
+  /** 设置键值对，超容时淘汰最旧条目 */
   set(key: K, value: V): void {
-    const existing = this.cache.get(key);
-
-    if (existing) {
-      existing.value = value;
-      this.moveToFront(existing);
-      return;
+    if (this.cache.has(key)) {
+      this.cache.delete(key);
+    } else if (this.cache.size >= this.capacity) {
+      // 删除最旧（第一个）条目
+      this.cache.delete(this.cache.keys().next().value);
     }
-
-    const node = new ListNode(key, value);
-    this.cache.set(key, node);
-    this.addToFront(node);
-
-    if (this.cache.size > this.maxSize) {
-      this.evictLRU();
-    }
+    this.cache.set(key, value);
   }
 
+  /** 检查 key 是否存在（不更新访问顺序） */
   has(key: K): boolean {
     return this.cache.has(key);
   }
 
+  /** 删除指定 key */
   delete(key: K): boolean {
-    const node = this.cache.get(key);
-    if (!node) return false;
-
-    this.removeNode(node);
-    this.cache.delete(key);
-    return true;
+    return this.cache.delete(key);
   }
 
-  clear(): void {
-    this.cache.clear();
-    this.head = null;
-    this.tail = null;
-  }
-
-  size(): number {
+  /** 获取当前缓存大小 */
+  get size(): number {
     return this.cache.size;
   }
 
-  private addToFront(node: ListNode<K, V>): void {
-    node.next = this.head;
-    node.prev = null;
-
-    if (this.head) {
-      this.head.prev = node;
-    }
-
-    this.head = node;
-
-    if (!this.tail) {
-      this.tail = node;
-    }
+  /** 清空缓存 */
+  clear(): void {
+    this.cache.clear();
   }
 
-  private removeNode(node: ListNode<K, V>): void {
-    if (node.prev) {
-      node.prev.next = node.next;
-    } else {
-      this.head = node.next;
-    }
-
-    if (node.next) {
-      node.next.prev = node.prev;
-    } else {
-      this.tail = node.prev;
-    }
-  }
-
-  private moveToFront(node: ListNode<K, V>): void {
-    if (node === this.head) return;
-
-    this.removeNode(node);
-    this.addToFront(node);
-  }
-
-  private evictLRU(): void {
-    if (!this.tail) return;
-
-    this.cache.delete(this.tail.key);
-    this.removeNode(this.tail);
+  /** 获取所有键（从最旧到最新） */
+  keys(): K[] {
+    return Array.from(this.cache.keys());
   }
 }
