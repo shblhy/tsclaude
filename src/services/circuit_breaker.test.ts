@@ -1,66 +1,68 @@
-import { CircuitBreaker } from './circuit_breaker';
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { CircuitBreaker } from "./circuit_breaker.ts";
 
-async function test(name: string, fn: () => void | Promise<void>) {
-  try {
-    await fn();
-    console.log(`✓ ${name}`);
-  } catch (e: any) {
-    console.error(`✗ ${name}: ${e.message}`);
-    process.exit(1);
-  }
-}
-
-function assert(condition: boolean, msg: string) {
-  if (!condition) throw new Error(msg);
-}
-
-async function main() {
-  await test('should start in closed state', () => {
-    const cb = new CircuitBreaker({ threshold: 3 });
-    assert(cb.getState() === 'closed', 'Should be closed');
+describe("CircuitBreaker", () => {
+  it("starts in CLOSED state", () => {
+    const cb = new CircuitBreaker({ failureThreshold: 3, recoveryTimeout: 1000 });
+    assert.equal(cb.getState(), "CLOSED");
   });
 
-  await test('should open after threshold failures', async () => {
-    const cb = new CircuitBreaker({ threshold: 2 });
-    const failFn = async () => { throw new Error('fail'); };
-
-    try { await cb.execute(failFn); } catch {}
-    try { await cb.execute(failFn); } catch {}
-
-    assert(cb.getState() === 'open', 'Should be open after 2 failures');
+  it("allows successful calls in CLOSED state", async () => {
+    const cb = new CircuitBreaker({ failureThreshold: 3, recoveryTimeout: 1000 });
+    const result = await cb.execute(async () => 42);
+    assert.equal(result, 42);
+    assert.equal(cb.getState(), "CLOSED");
   });
 
-  await test('should reject calls when open', async () => {
-    const cb = new CircuitBreaker({ threshold: 1 });
-    try { await cb.execute(async () => { throw new Error('fail'); }); } catch {}
-
-    let rejected = false;
-    try {
-      await cb.execute(async () => 'ok');
-    } catch (e: any) {
-      rejected = e.message.includes('Circuit breaker is open');
-    }
-    assert(rejected, 'Should reject when open');
+  it("opens after reaching failure threshold", async () => {
+    const cb = new CircuitBreaker({ failureThreshold: 2, recoveryTimeout: 1000 });
+    const fail = async () => { throw new Error("fail"); };
+    await assert.rejects(() => cb.execute(fail));
+    await assert.rejects(() => cb.execute(fail));
+    assert.equal(cb.getState(), "OPEN");
   });
 
-  await test('should transition to half-open after timeout', async () => {
-    const cb = new CircuitBreaker({ threshold: 1, resetTimeout: 50 });
-    try { await cb.execute(async () => { throw new Error('fail'); }); } catch {}
-
-    await new Promise(r => setTimeout(r, 60));
-    assert(cb.getState() === 'half-open', 'Should be half-open');
+  it("rejects immediately when OPEN", async () => {
+    const cb = new CircuitBreaker({ failureThreshold: 1, recoveryTimeout: 60000 });
+    const fail = async () => { throw new Error("fail"); };
+    await assert.rejects(() => cb.execute(fail));
+    assert.equal(cb.getState(), "OPEN");
+    await assert.rejects(
+      () => cb.execute(async () => 1),
+      /CircuitBreaker is OPEN/
+    );
   });
 
-  await test('should close on success in half-open', async () => {
-    const cb = new CircuitBreaker({ threshold: 1, resetTimeout: 50 });
-    try { await cb.execute(async () => { throw new Error('fail'); }); } catch {}
-
-    await new Promise(r => setTimeout(r, 60));
-    await cb.execute(async () => 'ok');
-    assert(cb.getState() === 'closed', 'Should be closed after success');
+  it("transitions to HALF_OPEN after recovery timeout", async () => {
+    const cb = new CircuitBreaker({ failureThreshold: 1, recoveryTimeout: 10 });
+    await assert.rejects(() => cb.execute(async () => { throw new Error(); }));
+    assert.equal(cb.getState(), "OPEN");
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(cb.getState(), "HALF_OPEN");
   });
 
-  console.log('✅ All tests passed');
-}
+  it("closes after successful probe in HALF_OPEN", async () => {
+    const cb = new CircuitBreaker({ failureThreshold: 1, recoveryTimeout: 10, halfOpenMaxRequests: 1 });
+    await assert.rejects(() => cb.execute(async () => { throw new Error(); }));
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(cb.getState(), "HALF_OPEN");
+    await cb.execute(async () => "ok");
+    assert.equal(cb.getState(), "CLOSED");
+  });
 
-main();
+  it("resets failure count", () => {
+    const cb = new CircuitBreaker({ failureThreshold: 2, recoveryTimeout: 1000 });
+    cb.reset();
+    assert.equal(cb.getState(), "CLOSED");
+    assert.equal(cb.getFailureCount(), 0);
+  });
+
+  it("tracks failure count", async () => {
+    const cb = new CircuitBreaker({ failureThreshold: 5, recoveryTimeout: 1000 });
+    const fail = async () => { throw new Error("fail"); };
+    await assert.rejects(() => cb.execute(fail));
+    await assert.rejects(() => cb.execute(fail));
+    assert.equal(cb.getFailureCount(), 2);
+  });
+});
