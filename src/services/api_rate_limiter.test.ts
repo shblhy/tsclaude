@@ -6,119 +6,96 @@ import assert from 'node:assert/strict';
 import { ApiRateLimiter } from './api_rate_limiter.js';
 
 describe('ApiRateLimiter', () => {
-  describe('isAllowed', () => {
-    it('allows first request', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 5, windowMs: 1000 });
-      assert.equal(limiter.isAllowed('client1'), true);
+  describe('constructor', () => {
+    it('creates with given limit per window', () => {
+      const r = new ApiRateLimiter(10, 1000);
+      assert.equal(r.getLimit(), 10);
     });
-
-    it('allows requests within limit', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 3, windowMs: 1000 });
-      assert.equal(limiter.isAllowed('client1'), true);
-      assert.equal(limiter.isAllowed('client1'), true);
-      assert.equal(limiter.isAllowed('client1'), true);
-    });
-
-    it('blocks request exceeding limit', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 2, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client1');
-      assert.equal(limiter.isAllowed('client1'), false);
-    });
-
-    it('tracks clients independently', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 1, windowMs: 1000 });
-      assert.equal(limiter.isAllowed('client1'), true);
-      assert.equal(limiter.isAllowed('client2'), true);
-      assert.equal(limiter.isAllowed('client1'), false);
-      assert.equal(limiter.isAllowed('client2'), false);
+    it('starts with zero requests', () => {
+      const r = new ApiRateLimiter(10, 1000);
+      assert.equal(r.getRequestCount(), 0);
     });
   });
 
-  describe('getRemainingRequests', () => {
-    it('returns max requests for new client', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 5, windowMs: 1000 });
-      assert.equal(limiter.getRemainingRequests('client1'), 5);
+  describe('tryAcquire', () => {
+    it('returns true on first request', () => {
+      const r = new ApiRateLimiter(5, 1000);
+      assert.equal(r.tryAcquire(), true);
     });
-
-    it('decrements remaining after each request', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 5, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      assert.equal(limiter.getRemainingRequests('client1'), 4);
-      limiter.isAllowed('client1');
-      assert.equal(limiter.getRemainingRequests('client1'), 3);
+    it('allows up to limit requests', () => {
+      const r = new ApiRateLimiter(3, 1000);
+      assert.equal(r.tryAcquire(), true);
+      assert.equal(r.tryAcquire(), true);
+      assert.equal(r.tryAcquire(), true);
     });
-
-    it('returns 0 when limit exhausted', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 2, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client1');
-      assert.equal(limiter.getRemainingRequests('client1'), 0);
+    it('returns false when limit exceeded', () => {
+      const r = new ApiRateLimiter(2, 1000);
+      r.tryAcquire();
+      r.tryAcquire();
+      assert.equal(r.tryAcquire(), false);
     });
+    it('increments request count', () => {
+      const r = new ApiRateLimiter(10, 1000);
+      r.tryAcquire();
+      r.tryAcquire();
+      assert.equal(r.getRequestCount(), 2);
+    });
+    it('does not increment count when denied', () => {
+      const r = new ApiRateLimiter(1, 1000);
+      r.tryAcquire();
+      r.tryAcquire();
+      assert.equal(r.getRequestCount(), 1);
+    });
+  });
 
-    it('does not go below 0 when blocked', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 1, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client1'); // blocked
-      assert.equal(limiter.getRemainingRequests('client1'), 0);
+  describe('getRemaining', () => {
+    it('returns full limit initially', () => {
+      const r = new ApiRateLimiter(10, 1000);
+      assert.equal(r.getRemaining(), 10);
+    });
+    it('decreases with each successful acquire', () => {
+      const r = new ApiRateLimiter(10, 1000);
+      r.tryAcquire();
+      r.tryAcquire();
+      assert.equal(r.getRemaining(), 8);
+    });
+    it('stays at zero when exhausted', () => {
+      const r = new ApiRateLimiter(2, 1000);
+      r.tryAcquire();
+      r.tryAcquire();
+      r.tryAcquire();
+      assert.equal(r.getRemaining(), 0);
     });
   });
 
   describe('reset', () => {
-    it('resets a specific client', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 2, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client1');
-      assert.equal(limiter.isAllowed('client1'), false);
-      limiter.reset('client1');
-      assert.equal(limiter.isAllowed('client1'), true);
+    it('clears request count', () => {
+      const r = new ApiRateLimiter(5, 1000);
+      r.tryAcquire();
+      r.tryAcquire();
+      r.reset();
+      assert.equal(r.getRequestCount(), 0);
     });
-
-    it('reset does not affect other clients', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 1, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client2');
-      limiter.reset('client1');
-      assert.equal(limiter.getRemainingRequests('client1'), 1);
-      assert.equal(limiter.getRemainingRequests('client2'), 0);
-    });
-
-    it('resetting unknown client is no-op', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 5, windowMs: 1000 });
-      assert.doesNotThrow(() => limiter.reset('unknown'));
+    it('allows new requests after reset', () => {
+      const r = new ApiRateLimiter(1, 1000);
+      r.tryAcquire();
+      assert.equal(r.tryAcquire(), false);
+      r.reset();
+      assert.equal(r.tryAcquire(), true);
     });
   });
 
-  describe('resetAll', () => {
-    it('resets all clients', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 1, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client2');
-      limiter.resetAll();
-      assert.equal(limiter.getRemainingRequests('client1'), 1);
-      assert.equal(limiter.getRemainingRequests('client2'), 1);
+  describe('isThrottled', () => {
+    it('false when under limit', () => {
+      const r = new ApiRateLimiter(10, 1000);
+      r.tryAcquire();
+      assert.equal(r.isThrottled(), false);
     });
-  });
-
-  describe('getRequestCount', () => {
-    it('returns 0 for new client', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 5, windowMs: 1000 });
-      assert.equal(limiter.getRequestCount('client1'), 0);
-    });
-
-    it('returns count of allowed requests', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 5, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client1');
-      assert.equal(limiter.getRequestCount('client1'), 2);
-    });
-
-    it('does not count blocked requests', () => {
-      const limiter = new ApiRateLimiter({ maxRequests: 2, windowMs: 1000 });
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client1');
-      limiter.isAllowed('client1'); // blocked
-      assert.equal(limiter.getRequestCount('client1'), 2);
+    it('true when limit reached', () => {
+      const r = new ApiRateLimiter(2, 1000);
+      r.tryAcquire();
+      r.tryAcquire();
+      assert.equal(r.isThrottled(), true);
     });
   });
 });
