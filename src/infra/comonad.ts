@@ -1,23 +1,28 @@
-export class Comonad<A> {
-  constructor(private readonly val: A) {}
+export class Comonad<W> {
+  constructor(
+    private readonly extractFn: <A>(wa: W) => A,
+    private readonly extendFn: <A, B>(wa: W, fn: (wa: W) => B) => W
+  ) {}
 
-  static of<A>(value: A): Comonad<A> {
-    return new Comonad(value);
+  static store<S, A>(): Comonad<{ state: S; get: (s: S) => A }> {
+    return new Comonad(
+      (store) => store.get(store.state),
+      (store, fn) => ({
+        state: store.state,
+        get: (s: S) => fn({ state: s, get: store.get })
+      })
+    );
   }
 
-  extract(): A {
-    return this.val;
+  extract<A>(wa: W): A {
+    return this.extractFn(wa);
   }
 
-  extend<B>(fn: (c: Comonad<A>) => B): Comonad<B> {
-    return new Comonad(fn(this));
+  extend<A, B>(wa: W, fn: (wa: W) => B): W {
+    return this.extendFn(wa, fn);
   }
 
-  map<B>(fn: (a: A) => B): Comonad<B> {
-    return new Comonad(fn(this.val));
-  }
-
-  duplicate(): Comonad<Comonad<A>> {
-    return new Comonad(this);
+  duplicate(wa: W): W {
+    return this.extendFn(wa, (w) => w);
   }
 }
