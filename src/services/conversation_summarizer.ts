@@ -35,7 +35,76 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit']);
 /** 文件路径参数名 */
 const FILE_PATH_KEYS = ['file_path', 'path', 'notebook_path'];
 
+export interface ConversationSummarizerOptions {
+  maxLength?: number;
+}
+
+export interface ConversationStats {
+  userMessages: number;
+  assistantMessages: number;
+  totalMessages: number;
+  estimatedTokens: number;
+}
+
 export class ConversationSummarizer {
+  private readonly maxLength: number;
+
+  constructor(options: ConversationSummarizerOptions = {}) {
+    this.maxLength = options.maxLength ?? 2000;
+  }
+
+  /** 生成对话文本摘要（实例方法） */
+  summarize(messages: Array<{ role: string; content: string }>): string {
+    if (messages.length === 0) return 'No messages';
+
+    const parts: string[] = [];
+    for (const msg of messages) {
+      const prefix = msg.role;
+      const text = msg.content.length > 200 ? msg.content.slice(0, 200) + '...' : msg.content;
+      parts.push(`${prefix}: ${text}`);
+    }
+
+    const result = parts.join('\n');
+    if (result.length <= this.maxLength) return result;
+    return result.slice(0, this.maxLength) + '...';
+  }
+
+  /** 提取关键主题词（实例方法） */
+  extractTopics(messages: Array<{ role: string; content: string }>): string[] {
+    const stopWords = new Set(['a', 'an', 'the', 'is', 'are', 'was', 'be', 'to', 'for', 'in', 'of', 'and', 'or', 'i', 'will', 'you', 'it']);
+    const freq = new Map<string, number>();
+    for (const msg of messages) {
+      const words = msg.content.toLowerCase().match(/[a-z]+/g) ?? [];
+      for (const w of words) {
+        if (w.length >= 4 && !stopWords.has(w)) {
+          freq.set(w, (freq.get(w) ?? 0) + 1);
+        }
+      }
+    }
+    return [...freq.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([w]) => w);
+  }
+
+  /** 统计消息数据（实例方法） */
+  getStats(messages: Array<{ role: string; content: string }>): ConversationStats {
+    let userMessages = 0;
+    let assistantMessages = 0;
+    let totalChars = 0;
+    for (const msg of messages) {
+      totalChars += msg.content.length;
+      if (msg.role === 'user') userMessages++;
+      else assistantMessages++;
+    }
+    return {
+      userMessages,
+      assistantMessages,
+      totalMessages: messages.length,
+      estimatedTokens: Math.ceil(totalChars / 4),
+    };
+  }
+
   /** 从消息历史生成结构化摘要 */
   static digest(messages: MessageParam[]): ConversationDigest {
     const userRequests: string[] = [];
