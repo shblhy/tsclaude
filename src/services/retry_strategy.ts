@@ -1,64 +1,21 @@
-export enum RetryPolicy {
-  Fixed = 'fixed',
-  Exponential = 'exponential',
-  Linear = 'linear',
-}
-
-export interface RetryOptions {
-  maxAttempts?: number;
-  delayMs?: number;
-  policy?: RetryPolicy;
-  shouldRetry?: (error: Error) => boolean;
-  onRetry?: (attempt: number, error: Error) => void;
-}
-
 export class RetryStrategy {
-  private maxAttempts: number;
-  private delayMs: number;
-  private policy: RetryPolicy;
-  private shouldRetry: (error: Error) => boolean;
-  private onRetry?: (attempt: number, error: Error) => void;
+  constructor(
+    private readonly baseDelay = 1000,
+    private readonly maxDelay = 30000,
+    private readonly maxAttempts = 5
+  ) {}
 
-  constructor(options: RetryOptions = {}) {
-    this.maxAttempts = options.maxAttempts ?? 3;
-    this.delayMs = options.delayMs ?? 1000;
-    this.policy = options.policy ?? RetryPolicy.Fixed;
-    this.shouldRetry = options.shouldRetry ?? (() => true);
-    this.onRetry = options.onRetry;
+  getDelay(attempt: number): number {
+    const delay = this.baseDelay * Math.pow(2, attempt);
+    return Math.min(delay, this.maxDelay);
   }
 
-  async execute<T>(fn: () => Promise<T>): Promise<T> {
-    let lastError: Error | undefined;
-
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
-      try {
-        return await fn();
-      } catch (error) {
-        lastError = error as Error;
-
-        if (attempt === this.maxAttempts || !this.shouldRetry(lastError)) {
-          throw lastError;
-        }
-
-        this.onRetry?.(attempt, lastError);
-
-        const delay = this.calculateDelay(attempt);
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
-    }
-
-    throw lastError!;
+  isRetryable(error: { status?: number }): boolean {
+    if (!error.status) return false;
+    return error.status === 429 || error.status >= 500;
   }
 
-  private calculateDelay(attempt: number): number {
-    switch (this.policy) {
-      case RetryPolicy.Exponential:
-        return this.delayMs * Math.pow(2, attempt - 1);
-      case RetryPolicy.Linear:
-        return this.delayMs * attempt;
-      case RetryPolicy.Fixed:
-      default:
-        return this.delayMs;
-    }
+  shouldRetry(attempt: number): boolean {
+    return attempt < this.maxAttempts;
   }
 }
