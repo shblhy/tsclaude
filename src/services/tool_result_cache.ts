@@ -1,68 +1,31 @@
-import crypto from 'node:crypto';
-
-export interface CacheOptions {
-  ttl?: number;
-  maxSize?: number;
-}
-
-interface CacheEntry {
-  value: any;
-  timestamp: number;
-  toolName: string;
-}
+type CacheEntry = { result: string; expiry: number };
 
 export class ToolResultCache {
   private cache = new Map<string, CacheEntry>();
-  private ttl: number;
-  private maxSize: number;
 
-  constructor(options: CacheOptions = {}) {
-    this.ttl = options.ttl ?? 300000;
-    this.maxSize = options.maxSize ?? 1000;
+  constructor(private readonly ttl = 60000) {}
+
+  private makeKey(tool: string, args: Record<string, unknown>): string {
+    return `${tool}:${JSON.stringify(args)}`;
   }
 
-  set(toolName: string, input: any, result: any): void {
-    if (this.cache.size >= this.maxSize) {
-      const firstKey = this.cache.keys().next().value;
-      this.cache.delete(firstKey);
-    }
-
-    const key = this.generateKey(toolName, input);
-    this.cache.set(key, {
-      value: result,
-      timestamp: Date.now(),
-      toolName,
-    });
+  set(tool: string, args: Record<string, unknown>, result: string): void {
+    const key = this.makeKey(tool, args);
+    this.cache.set(key, { result, expiry: Date.now() + this.ttl });
   }
 
-  get(toolName: string, input: any): any | undefined {
-    const key = this.generateKey(toolName, input);
+  get(tool: string, args: Record<string, unknown>): string | undefined {
+    const key = this.makeKey(tool, args);
     const entry = this.cache.get(key);
-
     if (!entry) return undefined;
-
-    if (Date.now() - entry.timestamp > this.ttl) {
+    if (Date.now() > entry.expiry) {
       this.cache.delete(key);
       return undefined;
     }
-
-    return entry.value;
-  }
-
-  invalidate(toolName: string): void {
-    for (const [key, entry] of this.cache.entries()) {
-      if (entry.toolName === toolName) {
-        this.cache.delete(key);
-      }
-    }
+    return entry.result;
   }
 
   clear(): void {
     this.cache.clear();
-  }
-
-  private generateKey(toolName: string, input: any): string {
-    const str = JSON.stringify({ toolName, input });
-    return crypto.createHash('sha256').update(str).digest('hex');
   }
 }
