@@ -1,56 +1,47 @@
 /**
- * 第3层：服务层 - EventBus
+ * EventBus - 事件总线
  *
- * 核心职责：
- * - 全局事件总线
- * - 支持通配符订阅
+ * 发布/订阅模式的事件中枢，用于解耦组件间通信。
+ * 支持 on/off/once/emit 标准事件操作。
  */
-
-type EventHandler<T = any> = (data: T) => void;
+type EventHandler = (payload: unknown) => void;
 
 export class EventBus {
-  private handlers = new Map<string, Set<EventHandler>>();
+  private listeners: Map<string, EventHandler[]> = new Map();
 
-  subscribe<T = any>(event: string, handler: EventHandler<T>): () => void {
-    if (!this.handlers.has(event)) {
-      this.handlers.set(event, new Set());
+  on(event: string, handler: EventHandler): void {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, []);
     }
-    this.handlers.get(event)!.add(handler);
+    this.listeners.get(event)!.push(handler);
+  }
 
-    return () => {
-      this.handlers.get(event)?.delete(handler);
+  off(event: string, handler: EventHandler): void {
+    const handlers = this.listeners.get(event);
+    if (!handlers) return;
+    const idx = handlers.indexOf(handler);
+    if (idx !== -1) {
+      handlers.splice(idx, 1);
+    }
+  }
+
+  once(event: string, handler: EventHandler): void {
+    const wrapper: EventHandler = (payload) => {
+      handler(payload);
+      this.off(event, wrapper);
     };
+    this.on(event, wrapper);
   }
 
-  once<T = any>(event: string, handler: EventHandler<T>): void {
-    const wrapper = (data: T) => {
-      handler(data);
-      this.handlers.get(event)?.delete(wrapper);
-    };
-    this.subscribe(event, wrapper);
-  }
-
-  publish<T = any>(event: string, data: T): void {
-    const handlers = this.handlers.get(event);
-    if (handlers) {
-      for (const handler of handlers) {
-        handler(data);
-      }
-    }
-
-    const wildcardHandlers = this.handlers.get('*');
-    if (wildcardHandlers) {
-      for (const handler of wildcardHandlers) {
-        handler({ event, data });
-      }
+  emit(event: string, payload: unknown): void {
+    const handlers = this.listeners.get(event);
+    if (!handlers) return;
+    for (const h of [...handlers]) {
+      h(payload);
     }
   }
 
-  clear(event?: string): void {
-    if (event) {
-      this.handlers.delete(event);
-    } else {
-      this.handlers.clear();
-    }
+  listenerCount(event: string): number {
+    return this.listeners.get(event)?.length ?? 0;
   }
 }

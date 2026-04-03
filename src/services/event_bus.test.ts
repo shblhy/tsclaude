@@ -1,128 +1,115 @@
 /**
- * EventBus 测试
- *
- * 运行: npx tsx src/services/event_bus.test.ts
+ * Tests for EventBus
  */
-
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 import { EventBus } from './event_bus.js';
 
-// ─── 测试用例 ────────────────────────────────────────────────────────
+describe('EventBus', () => {
+  describe('on/emit', () => {
+    it('calls handler when event emitted', () => {
+      const bus = new EventBus();
+      let called = false;
+      bus.on('test', () => { called = true; });
+      bus.emit('test', {});
+      assert.equal(called, true);
+    });
 
-function testBasicPublishSubscribe() {
-  const bus = new EventBus();
-  let received: string[] = [];
+    it('passes payload to handler', () => {
+      const bus = new EventBus();
+      let received: unknown;
+      bus.on('data', (payload) => { received = payload; });
+      bus.emit('data', { value: 42 });
+      assert.deepEqual(received, { value: 42 });
+    });
 
-  bus.subscribe('test', (data) => {
-    received.push(data);
+    it('does not call handler for different event', () => {
+      const bus = new EventBus();
+      let called = false;
+      bus.on('event-a', () => { called = true; });
+      bus.emit('event-b', {});
+      assert.equal(called, false);
+    });
+
+    it('calls all handlers for same event', () => {
+      const bus = new EventBus();
+      let count = 0;
+      bus.on('tick', () => count++);
+      bus.on('tick', () => count++);
+      bus.emit('tick', {});
+      assert.equal(count, 2);
+    });
+
+    it('emitting event with no listeners does not throw', () => {
+      const bus = new EventBus();
+      assert.doesNotThrow(() => bus.emit('unknown', {}));
+    });
   });
 
-  bus.publish('test', 'message1');
-  bus.publish('test', 'message2');
+  describe('off', () => {
+    it('removes specific handler', () => {
+      const bus = new EventBus();
+      let count = 0;
+      const handler = () => count++;
+      bus.on('tick', handler);
+      bus.off('tick', handler);
+      bus.emit('tick', {});
+      assert.equal(count, 0);
+    });
 
-  assert(received.length === 2, 'should receive all messages');
-  assert(received[0] === 'message1', 'should receive first message');
+    it('does not affect other handlers', () => {
+      const bus = new EventBus();
+      let count = 0;
+      const h1 = () => count++;
+      const h2 = () => count++;
+      bus.on('tick', h1);
+      bus.on('tick', h2);
+      bus.off('tick', h1);
+      bus.emit('tick', {});
+      assert.equal(count, 1);
+    });
 
-  console.log('✓ testBasicPublishSubscribe');
-}
-
-function testMultipleSubscribers() {
-  const bus = new EventBus();
-  let count1 = 0;
-  let count2 = 0;
-
-  bus.subscribe('event', () => { count1++; });
-  bus.subscribe('event', () => { count2++; });
-
-  bus.publish('event', null);
-
-  assert(count1 === 1, 'should call first subscriber');
-  assert(count2 === 1, 'should call second subscriber');
-
-  console.log('✓ testMultipleSubscribers');
-}
-
-function testUnsubscribe() {
-  const bus = new EventBus();
-  let count = 0;
-
-  const unsubscribe = bus.subscribe('event', () => { count++; });
-
-  bus.publish('event', null);
-  assert(count === 1, 'should receive first event');
-
-  unsubscribe();
-  bus.publish('event', null);
-  assert(count === 1, 'should not receive after unsubscribe');
-
-  console.log('✓ testUnsubscribe');
-}
-
-function testOnce() {
-  const bus = new EventBus();
-  let count = 0;
-
-  bus.once('event', () => { count++; });
-
-  bus.publish('event', null);
-  bus.publish('event', null);
-
-  assert(count === 1, 'should only receive once');
-
-  console.log('✓ testOnce');
-}
-
-function testClear() {
-  const bus = new EventBus();
-  let count = 0;
-
-  bus.subscribe('event1', () => { count++; });
-  bus.subscribe('event2', () => { count++; });
-
-  bus.clear('event1');
-  bus.publish('event1', null);
-  bus.publish('event2', null);
-
-  assert(count === 1, 'should only receive from event2');
-
-  console.log('✓ testClear');
-}
-
-function testWildcard() {
-  const bus = new EventBus();
-  let received: string[] = [];
-
-  bus.subscribe('*', (data) => {
-    received.push(data.event);
+    it('off for unknown event does not throw', () => {
+      const bus = new EventBus();
+      assert.doesNotThrow(() => bus.off('unknown', () => {}));
+    });
   });
 
-  bus.publish('event1', null);
-  bus.publish('event2', null);
+  describe('once', () => {
+    it('calls handler only once', () => {
+      const bus = new EventBus();
+      let count = 0;
+      bus.once('ping', () => count++);
+      bus.emit('ping', {});
+      bus.emit('ping', {});
+      assert.equal(count, 1);
+    });
+    it('passes payload for once handler', () => {
+      const bus = new EventBus();
+      let val: unknown;
+      bus.once('msg', (p) => { val = p; });
+      bus.emit('msg', 'hello');
+      assert.equal(val, 'hello');
+    });
+  });
 
-  assert(received.length === 2, 'should receive all events');
-  assert(received[0] === 'event1', 'should receive event1');
-
-  console.log('✓ testWildcard');
-}
-
-// ─── 运行测试 ────────────────────────────────────────────────────────
-
-function assert(condition: boolean, message: string) {
-  if (!condition) throw new Error(`Assertion failed: ${message}`);
-}
-
-function runTests() {
-  try {
-    testBasicPublishSubscribe();
-    testMultipleSubscribers();
-    testUnsubscribe();
-    testOnce();
-    testClear();
-    testWildcard();
-    console.log('\n✅ All tests passed');
-  } catch (err) {
-    console.error('\n❌ Test failed:', err);
-    process.exit(1);
-  }
-}
-
-runTests();
+  describe('listenerCount', () => {
+    it('returns 0 for unknown event', () => {
+      const bus = new EventBus();
+      assert.equal(bus.listenerCount('x'), 0);
+    });
+    it('returns correct count', () => {
+      const bus = new EventBus();
+      bus.on('e', () => {});
+      bus.on('e', () => {});
+      assert.equal(bus.listenerCount('e'), 2);
+    });
+    it('decreases after off', () => {
+      const bus = new EventBus();
+      const h = () => {};
+      bus.on('e', h);
+      bus.off('e', h);
+      assert.equal(bus.listenerCount('e'), 0);
+    });
+  });
+});
