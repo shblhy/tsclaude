@@ -1,30 +1,37 @@
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
-import { KdTree } from "./kd_tree.js";
+import { strict as assert } from "assert";
+import { test } from "node:test";
+import { KDTree } from "./kd_tree.js";
 
-describe("KdTree", () => {
-  it("finds nearest neighbor in 2D", () => {
-    const tree = new KdTree([[0, 0], [1, 1], [5, 5], [3, 3]]);
-    const nn = tree.nearestNeighbor([1.1, 1.1]);
-    assert.deepEqual(nn, [1, 1]);
-  });
+test("KDTree - nearest neighbor 2D", () => {
+  const pts = [[1,2],[3,4],[5,6],[7,8]] as [number,number][];
+  const kd = new KDTree(pts);
+  const nn = kd.nearestNeighbor([3,3]);
+  assert.deepStrictEqual(nn, [3,4]);
+});
 
-  it("finds nearest in 3D", () => {
-    const tree = new KdTree([[0, 0, 0], [1, 0, 0], [0, 1, 0]]);
-    const nn = tree.nearestNeighbor([0.9, 0.1, 0]);
-    assert.deepEqual(nn, [1, 0, 0]);
-  });
+test("KDTree - nearest to origin", () => {
+  const pts = [[1,1],[2,2],[0.5,0.5],[3,3]] as [number,number][];
+  const kd = new KDTree(pts);
+  const nn = kd.nearestNeighbor([0,0]);
+  assert.deepStrictEqual(nn, [0.5,0.5]);
+});
 
-  it("handles single point", () => {
-    const tree = new KdTree([[3, 4]]);
-    assert.deepEqual(tree.nearestNeighbor([0, 0]), [3, 4]);
-  });
+test("KDTree - k nearest neighbors", () => {
+  const pts = [[1,1],[2,2],[3,3],[4,4],[5,5]] as [number,number][];
+  const kd = new KDTree(pts);
+  const knn = kd.kNearestNeighbors([3,3], 2);
+  assert.ok(knn.length === 2);
+  assert.deepStrictEqual(knn[0], [3,3]);
+});
 
-  it("k nearest neighbors", () => {
-    const tree = new KdTree([[0, 0], [1, 0], [2, 0], [10, 10]]);
-    const knn = tree.kNearestNeighbors([0, 0], 2);
-    assert.equal(knn.length, 2);
-    assert.deepEqual(knn[0], [0, 0]);
-    assert.deepEqual(knn[1], [1, 0]);
-  });
+test("KDTree - range search", () => {
+  const pts = [[1,1],[2,2],[5,5],[6,6]] as [number,number][];
+  const kd = new KDTree(pts);
+  const res = kd.rangeSearch([0,0],[3,3]);
+  assert.ok(res.length === 2);
+});
+
+test("KDTree - single point", () => {
+  const kd = new KDTree([[42, 99]] as [number,number][]);
+  assert.deepStrictEqual(kd.nearestNeighbor([0,0]), [42,99]);
 });

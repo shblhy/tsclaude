@@ -1,82 +1,88 @@
-/**
- * K-d Tree 空间划分数据结构
- * - 支持高效的最近邻搜索
- * - 支持 k 近邻搜索
- */
-
+// K-D Tree: spatial partitioning for nearest neighbor search
 type Point = number[];
 
-interface KdNode {
+interface KDNode {
   point: Point;
+  left: KDNode | null;
+  right: KDNode | null;
   axis: number;
-  left?: KdNode;
-  right?: KdNode;
 }
 
-function dist2(a: Point, b: Point): number {
-  return a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0);
-}
-
-function buildKd(pts: Point[], depth: number): KdNode | undefined {
-  if (pts.length === 0) return undefined;
-  const k = pts[0].length;
-  const axis = depth % k;
-  pts.sort((a, b) => a[axis] - b[axis]);
-  const mid = pts.length >> 1;
-  return {
-    point: pts[mid],
-    axis,
-    left: buildKd(pts.slice(0, mid), depth + 1),
-    right: buildKd(pts.slice(mid + 1), depth + 1),
-  };
-}
-
-export class KdTree {
-  private root: KdNode | undefined;
+export class KDTree {
+  private root: KDNode | null;
+  private k: number;
 
   constructor(points: Point[]) {
-    this.root = buildKd([...points], 0);
+    this.k = points.length > 0 ? points[0].length : 2;
+    this.root = this.build([...points], 0);
   }
 
-  nearestNeighbor(query: Point): Point {
-    let best: Point = [];
-    let bestDist = Infinity;
-
-    const search = (node: KdNode | undefined) => {
-      if (!node) return;
-      const d = dist2(query, node.point);
-      if (d < bestDist) { bestDist = d; best = node.point; }
-      const diff = query[node.axis] - node.point[node.axis];
-      const [near, far] = diff <= 0 ? [node.left, node.right] : [node.right, node.left];
-      search(near);
-      if (diff * diff < bestDist) search(far);
+  private build(pts: Point[], depth: number): KDNode | null {
+    if (pts.length === 0) return null;
+    const axis = depth % this.k;
+    pts.sort((a, b) => a[axis] - b[axis]);
+    const mid = Math.floor(pts.length / 2);
+    return {
+      point: pts[mid], axis,
+      left: this.build(pts.slice(0, mid), depth + 1),
+      right: this.build(pts.slice(mid + 1), depth + 1),
     };
-
-    search(this.root);
-    return best;
   }
 
-  kNearestNeighbors(query: Point, k: number): Point[] {
-    const results: [number, Point][] = [];
+  private dist2(a: Point, b: Point): number {
+    return a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0);
+  }
 
-    const search = (node: KdNode | undefined) => {
-      if (!node) return;
-      const d = dist2(query, node.point);
-      results.push([d, node.point]);
-      const diff = query[node.axis] - node.point[node.axis];
-      const [near, far] = diff <= 0 ? [node.left, node.right] : [node.right, node.left];
-      search(near);
-      // 只有当far子树可能包含更近的点时才搜索
-      const worstKth = results.length >= k
-        ? results.sort((a, b) => a[0] - b[0])[Math.min(k - 1, results.length - 1)][0]
-        : Infinity;
-      if (diff * diff <= worstKth) search(far);
-    };
+  private nnSearch(node: KDNode | null, target: Point, best: { pt: Point; d: number }): void {
+    if (!node) return;
+    const d = this.dist2(target, node.point);
+    if (d < best.d) { best.d = d; best.pt = node.point; }
+    const diff = target[node.axis] - node.point[node.axis];
+    const [near, far] = diff <= 0 ? [node.left, node.right] : [node.right, node.left];
+    this.nnSearch(near, target, best);
+    if (diff * diff < best.d) this.nnSearch(far, target, best);
+  }
 
-    search(this.root);
-    return results
-      .sort((a, b) => a[0] - b[0])
-      .slice(0, k)
-      .map((r) => r[1]);
+  nearestNeighbor(target: Point): Point | null {
+    if (!this.root) return null;
+    const best = { pt: this.root.point, d: Infinity };
+    this.nnSearch(this.root, target, best);
+    return best.pt;
+  }
+
+  private knnSearch(node: KDNode | null, target: Point, k: number, heap: {pt: Point; d: number}[]): void {
+    if (!node) return;
+    const d = this.dist2(target, node.point);
+    if (heap.length < k) {
+      heap.push({pt: node.point, d});
+      heap.sort((a,b) => b.d - a.d);
+    } else if (d < heap[0].d) {
+      heap[0] = {pt: node.point, d};
+      heap.sort((a,b) => b.d - a.d);
+    }
+    const diff = target[node.axis] - node.point[node.axis];
+    const [near, far] = diff <= 0 ? [node.left, node.right] : [node.right, node.left];
+    this.knnSearch(near, target, k, heap);
+    if (heap.length < k || diff * diff < heap[0].d) this.knnSearch(far, target, k, heap);
+  }
+
+  kNearestNeighbors(target: Point, k: number): Point[] {
+    const heap: {pt: Point; d: number}[] = [];
+    this.knnSearch(this.root, target, k, heap);
+    return heap.sort((a,b) => a.d - b.d).map(h => h.pt);
+  }
+
+  private rangeSearch_(node: KDNode | null, lo: Point, hi: Point, res: Point[]): void {
+    if (!node) return;
+    const inRange = node.point.every((v, i) => v >= lo[i] && v <= hi[i]);
+    if (inRange) res.push(node.point);
+    if (node.point[node.axis] >= lo[node.axis]) this.rangeSearch_(node.left, lo, hi, res);
+    if (node.point[node.axis] <= hi[node.axis]) this.rangeSearch_(node.right, lo, hi, res);
+  }
+
+  rangeSearch(lo: Point, hi: Point): Point[] {
+    const res: Point[] = [];
+    this.rangeSearch_(this.root, lo, hi, res);
+    return res;
   }
 }
