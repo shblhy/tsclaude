@@ -1,29 +1,45 @@
-import { strict as assert } from 'assert';
-import { test } from 'node:test';
-import { HeavyLightDecomposition } from './heavy_light_decomposition.ts';
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { HeavyLightDecomposition } from "./heavy_light_decomposition.js";
 
-test('path ranges cover path', () => {
-  // Tree: 0-1-2-3, branch 1-4
-  const adj = [[1],[0,2,4],[1,3],[2],[1]];
-  const hld = new HeavyLightDecomposition(adj, 0);
-  const ranges = hld.pathRanges(3, 4);
-  assert.ok(ranges.length > 0);
-  // Ranges should cover all nodes on path 3->2->1->4
-  const covered = ranges.flatMap(([l, r]) => Array.from({length: r-l+1}, (_, i) => l+i));
-  assert.ok(covered.length >= 4);
-});
+describe("HeavyLightDecomposition", () => {
+  it("computes path sum between nodes", () => {
+    // Tree: 0-1-2-3, root=0, values=[1,2,3,4]
+    const hld = new HeavyLightDecomposition(4, 0, [1, 2, 3, 4]);
+    hld.addEdge(0, 1);
+    hld.addEdge(1, 2);
+    hld.addEdge(2, 3);
+    hld.build();
 
-test('depth is correct', () => {
-  const adj = [[1,2],[0,3],[0],[1]];
-  const hld = new HeavyLightDecomposition(adj, 0);
-  assert.equal(hld.getDepth(0), 0);
-  assert.equal(hld.getDepth(1), 1);
-  assert.equal(hld.getDepth(3), 2);
-});
+    assert.equal(hld.queryPath(0, 3), 10); // 1+2+3+4
+    assert.equal(hld.queryPath(1, 3), 9);  // 2+3+4
+    assert.equal(hld.queryPath(0, 0), 1);
+  });
 
-test('pos assigns unique positions', () => {
-  const adj = [[1,2],[0],[0]];
-  const hld = new HeavyLightDecomposition(adj, 0);
-  const positions = new Set([hld.getPos(0), hld.getPos(1), hld.getPos(2)]);
-  assert.equal(positions.size, 3);
+  it("handles star topology", () => {
+    // Star: center=0, leaves=1,2,3
+    const hld = new HeavyLightDecomposition(4, 0, [10, 1, 2, 3]);
+    hld.addEdge(0, 1);
+    hld.addEdge(0, 2);
+    hld.addEdge(0, 3);
+    hld.build();
+
+    assert.equal(hld.queryPath(1, 2), 13); // 1+10+2
+    assert.equal(hld.queryPath(1, 3), 14); // 1+10+3
+    assert.equal(hld.queryPath(0, 1), 11); // 10+1
+  });
+
+  it("finds LCA correctly", () => {
+    // Tree: 0 -> 1,2; 1 -> 3,4
+    const hld = new HeavyLightDecomposition(5, 0, [0,0,0,0,0]);
+    hld.addEdge(0, 1);
+    hld.addEdge(0, 2);
+    hld.addEdge(1, 3);
+    hld.addEdge(1, 4);
+    hld.build();
+
+    assert.equal(hld.lca(3, 4), 1);
+    assert.equal(hld.lca(3, 2), 0);
+    assert.equal(hld.lca(2, 4), 0);
+  });
 });
