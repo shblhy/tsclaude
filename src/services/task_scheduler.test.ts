@@ -1,63 +1,43 @@
 import { describe, it } from 'node:test';
-import assert from 'node:assert';
-import { TaskScheduler } from './task_scheduler.js';
+import assert from 'node:assert/strict';
+import { TaskScheduler } from './task_scheduler.ts';
 
 describe('TaskScheduler', () => {
-  it('should schedule and execute task', async () => {
+  it('should run tasks in priority order', () => {
     const scheduler = new TaskScheduler();
-    let executed = false;
-
-    const id = await scheduler.schedule(async () => {
-      executed = true;
-      return 'done';
-    });
-
-    await scheduler.wait(id);
-    assert.strictEqual(executed, true);
+    const order: string[] = [];
+    scheduler.schedule(() => order.push('low'), { priority: 1 });
+    scheduler.schedule(() => order.push('high'), { priority: 10 });
+    scheduler.schedule(() => order.push('mid'), { priority: 5 });
+    scheduler.flush();
+    assert.deepEqual(order, ['high', 'mid', 'low']);
   });
 
-  it('should respect concurrency limit', async () => {
-    const scheduler = new TaskScheduler({ concurrency: 2 });
-    let running = 0;
-    let maxRunning = 0;
-
-    const task = async () => {
-      running++;
-      maxRunning = Math.max(maxRunning, running);
-      await new Promise(r => setTimeout(r, 50));
-      running--;
-    };
-
-    const ids = await Promise.all([
-      scheduler.schedule(task),
-      scheduler.schedule(task),
-      scheduler.schedule(task),
-      scheduler.schedule(task),
-    ]);
-
-    await Promise.all(ids.map(id => scheduler.wait(id)));
-    assert.strictEqual(maxRunning, 2);
-  });
-
-  it('should support task priority', async () => {
-    const scheduler = new TaskScheduler({ concurrency: 1 });
-    const results: number[] = [];
-
-    scheduler.schedule(async () => { results.push(1); }, { priority: 1 });
-    scheduler.schedule(async () => { results.push(2); }, { priority: 3 });
-    scheduler.schedule(async () => { results.push(3); }, { priority: 2 });
-
-    await scheduler.drain();
-    assert.deepStrictEqual(results, [1, 2, 3]);
-  });
-
-  it('should remove task result after wait', async () => {
+  it('should respect dependencies', () => {
     const scheduler = new TaskScheduler();
+    const order: string[] = [];
+    const idA = scheduler.schedule(() => order.push('A'));
+    scheduler.schedule(() => order.push('B'), { dependsOn: [idA] });
+    scheduler.flush();
+    assert.deepEqual(order, ['A', 'B']);
+  });
 
-    const id = await scheduler.schedule(async () => 'done');
-    await scheduler.wait(id);
+  it('should report pending task count', () => {
+    const scheduler = new TaskScheduler();
+    scheduler.schedule(() => {});
+    scheduler.schedule(() => {});
+    assert.equal(scheduler.pendingCount(), 2);
+  });
 
-    const result = await scheduler.wait(id);
-    assert.strictEqual(result, undefined);
+  it('should clear all pending tasks', () => {
+    const scheduler = new TaskScheduler();
+    scheduler.schedule(() => {});
+    scheduler.clear();
+    assert.equal(scheduler.pendingCount(), 0);
+  });
+
+  it('should handle empty flush gracefully', () => {
+    const scheduler = new TaskScheduler();
+    assert.doesNotThrow(() => scheduler.flush());
   });
 });

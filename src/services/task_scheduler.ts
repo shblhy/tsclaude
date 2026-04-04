@@ -1,67 +1,90 @@
 /**
- * 第3层：业务逻辑层 - 任务调度器
+ * TaskScheduler - 任务调度器
  *
- * 核心职责：
- * - 任务队列管理
- * - 并发控制
- * - 优先级调度
+ * 支持优先级排序和依赖关系的同步任务调度。
  */
+export interface TaskOptions {
+  priority?: number;
+  dependsOn?: string[];
+}
 
-import { TaskQueue } from '../infra/task_queue.js';
-import type { TaskOptions } from '../infra/task_queue.js';
-
-export interface SchedulerOptions {
-  concurrency?: number;
+interface Task {
+  id: string;
+  fn: () => void;
+  priority: number;
+  dependsOn: string[];
 }
 
 export class TaskScheduler {
-  private queue: TaskQueue;
-  private results = new Map<string, Promise<any>>();
+  private tasks: Map<string, Task> = new Map();
+  private counter = 0;
 
-  constructor(options: SchedulerOptions = {}) {
-    this.queue = new TaskQueue({
-      concurrency: options.concurrency ?? 1,
+  schedule(fn: () => void, options: TaskOptions = {}): string {
+    const id = `task-${++this.counter}`;
+    this.tasks.set(id, {
+      id,
+      fn,
+      priority: options.priority ?? 0,
+      dependsOn: options.dependsOn ?? [],
     });
-  }
-
-  async schedule<T>(
-    fn: () => Promise<T>,
-    options?: TaskOptions
-  ): Promise<string> {
-    const id = `task_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-    const promise = this.queue.add(fn, options);
-    this.results.set(id, promise);
     return id;
   }
 
-  async wait<T>(id: string): Promise<T | undefined> {
-    const promise = this.results.get(id);
-    if (!promise) return undefined;
-
-    try {
-      return await promise;
-    } finally {
-      this.results.delete(id);
+  flush(): void {
+    const resolved = new Set<string>();
+    const sorted = this.topologicalSort();
+    for (const task of sorted) {
+      task.fn();
+      resolved.add(task.id);
     }
+    this.tasks.clear();
   }
 
-  cancel(id: string): boolean {
-    const promise = this.results.get(id);
-    if (!promise) return false;
-
-    this.results.delete(id);
-    return true;
+  pendingCount(): number {
+    return this.tasks.size;
   }
 
-  async drain(): Promise<void> {
-    await this.queue.drain();
+  clear(): void {
+    this.tasks.clear();
   }
 
-  get pending(): number {
-    return this.queue.size;
-  }
+  private topologicalSort(): Task[] {
+    const inDegree = new Map<string, number>();
+    const dependents = new Map<string, string[]>();
 
-  get running(): number {
-    return this.queue.running;
+    for (const task of this.tasks.values()) {
+      if (!inDegree.has(task.id)) inDegree.set(task.id, 0);
+      for (const dep of task.dependsOn) {
+        inDegree.set(task.id, (inDegree.get(task.id) ?? 0) + 1);
+        if (!dependents.has(dep)) dependents.set(dep, []);
+        dependents.get(dep)!.push(task.id);
+      }
+    }
+
+    const ready: Task[] = [];
+    for (const task of this.tasks.values()) {
+      if ((inDegree.get(task.id) ?? 0) === 0) {
+        ready.push(task);
+      }
+    }
+
+    const result: Task[] = [];
+    ready.sort((a, b) => b.priority - a.priority);
+
+    const queue = [...ready];
+    while (queue.length > 0) {
+      queue.sort((a, b) => b.priority - a.priority);
+      const task = queue.shift()!;
+      result.push(task);
+      for (const depId of dependents.get(task.id) ?? []) {
+        const deg = (inDegree.get(depId) ?? 1) - 1;
+        inDegree.set(depId, deg);
+        if (deg === 0) {
+          queue.push(this.tasks.get(depId)!);
+        }
+      }
+    }
+
+    return result;
   }
 }
