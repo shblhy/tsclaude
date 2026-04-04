@@ -1,18 +1,20 @@
 /**
- * PriorityQueue - 优先队列
+ * PriorityQueue - 优先队列（基于二叉堆）
  *
- * 基于最小堆实现的优先队列，支持自定义比较器。
+ * 使用比较函数决定优先级顺序。
  */
-
 export interface PriorityItem<T> {
-  priority: number;
   value: T;
+  priority: number;
 }
 
 export class PriorityQueue<T> {
   private heap: PriorityItem<T>[] = [];
+  private comparator: (a: PriorityItem<T>, b: PriorityItem<T>) => number;
 
-  constructor(private readonly comparator: (a: PriorityItem<T>, b: PriorityItem<T>) => number) {}
+  constructor(comparator: (a: PriorityItem<T>, b: PriorityItem<T>) => number) {
+    this.comparator = comparator;
+  }
 
   enqueue(item: PriorityItem<T>): void {
     this.heap.push(item);
@@ -60,8 +62,12 @@ export class PriorityQueue<T> {
       let smallest = index;
       const left = 2 * index + 1;
       const right = 2 * index + 2;
-      if (left < n && this.comparator(this.heap[left], this.heap[smallest]) < 0) smallest = left;
-      if (right < n && this.comparator(this.heap[right], this.heap[smallest]) < 0) smallest = right;
+      if (left < n && this.comparator(this.heap[left], this.heap[smallest]) < 0) {
+        smallest = left;
+      }
+      if (right < n && this.comparator(this.heap[right], this.heap[smallest]) < 0) {
+        smallest = right;
+      }
       if (smallest !== index) {
         [this.heap[index], this.heap[smallest]] = [this.heap[smallest], this.heap[index]];
         index = smallest;
