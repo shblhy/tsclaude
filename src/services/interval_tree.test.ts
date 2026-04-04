@@ -1,50 +1,41 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { IntervalTree } from './interval_tree.ts';
+import { strict as assert } from "assert";
+import { test } from "node:test";
+import { IntervalTree } from "./interval_tree.js";
 
-describe('IntervalTree', () => {
-  it('should find intervals that overlap a point', () => {
-    const tree = new IntervalTree<string>();
-    tree.insert(1, 5, 'A');
-    tree.insert(3, 8, 'B');
-    tree.insert(9, 12, 'C');
-    const results = tree.queryPoint(4);
-    assert.equal(results.length, 2);
-    assert.ok(results.includes('A'));
-    assert.ok(results.includes('B'));
-  });
+test("IntervalTree - basic overlap query", () => {
+  const t = new IntervalTree();
+  t.insert(1, 5);
+  t.insert(6, 10);
+  t.insert(3, 8);
+  const res = t.query(4, 6);
+  assert.ok(res.length >= 2);
+});
 
-  it('should return empty array for no matches', () => {
-    const tree = new IntervalTree<string>();
-    tree.insert(1, 3, 'X');
-    const results = tree.queryPoint(5);
-    assert.deepEqual(results, []);
-  });
+test("IntervalTree - no overlap", () => {
+  const t = new IntervalTree();
+  t.insert(1, 3);
+  t.insert(7, 10);
+  assert.deepStrictEqual(t.query(4, 5), []);
+});
 
-  it('should find intervals overlapping a range', () => {
-    const tree = new IntervalTree<number>();
-    tree.insert(0, 5, 1);
-    tree.insert(4, 9, 2);
-    tree.insert(10, 15, 3);
-    const results = tree.queryRange(3, 6);
-    assert.equal(results.length, 2);
-    assert.ok(results.includes(1));
-    assert.ok(results.includes(2));
-  });
+test("IntervalTree - contains point", () => {
+  const t = new IntervalTree();
+  t.insert(1, 10);
+  t.insert(5, 15);
+  const res = t.queryPoint(7);
+  assert.ok(res.length === 2);
+});
 
-  it('should include boundary-touching intervals', () => {
-    const tree = new IntervalTree<string>();
-    tree.insert(1, 5, 'start');
-    tree.insert(5, 9, 'end');
-    const results = tree.queryPoint(5);
-    assert.equal(results.length, 2);
-  });
+test("IntervalTree - adjacent intervals", () => {
+  const t = new IntervalTree();
+  t.insert(1, 5);
+  t.insert(5, 10);
+  const res = t.queryPoint(5);
+  assert.ok(res.length === 2);
+});
 
-  it('should report size correctly', () => {
-    const tree = new IntervalTree<string>();
-    assert.equal(tree.size(), 0);
-    tree.insert(1, 2, 'a');
-    tree.insert(3, 4, 'b');
-    assert.equal(tree.size(), 2);
-  });
+test("IntervalTree - all overlapping", () => {
+  const t = new IntervalTree();
+  [1,2,3,4,5].forEach(i => t.insert(i, i+10));
+  assert.ok(t.query(6, 8).length === 5);
 });

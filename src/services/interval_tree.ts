@@ -1,70 +1,44 @@
-/**
- * IntervalTree - 区间树
- *
- * 支持区间插入和点/范围查询的数据结构。
- */
-interface Interval<T> {
-  start: number;
-  end: number;
-  value: T;
-  maxEnd: number;
-  left: Interval<T> | null;
-  right: Interval<T> | null;
+// Interval Tree: augmented BST for overlap queries
+interface INode {
+  low: number; high: number; maxHigh: number;
+  left: INode | null; right: INode | null;
 }
 
-export class IntervalTree<T> {
-  private root: Interval<T> | null = null;
-  private count = 0;
+export class IntervalTree {
+  private root: INode | null = null;
 
-  insert(start: number, end: number, value: T): void {
-    this.root = this.insertNode(this.root, start, end, value);
-    this.count++;
+  private maxH(n: INode | null): number { return n ? n.maxHigh : -Infinity; }
+
+  private upd(n: INode): void {
+    n.maxHigh = Math.max(n.high, this.maxH(n.left), this.maxH(n.right));
   }
 
-  queryPoint(point: number): T[] {
-    const results: T[] = [];
-    this.searchPoint(this.root, point, results);
-    return results;
+  private ins(n: INode | null, lo: number, hi: number): INode {
+    if (!n) return { low: lo, high: hi, maxHigh: hi, left: null, right: null };
+    if (lo < n.low || (lo === n.low && hi < n.high)) n.left = this.ins(n.left, lo, hi);
+    else n.right = this.ins(n.right, lo, hi);
+    this.upd(n);
+    return n;
   }
 
-  queryRange(start: number, end: number): T[] {
-    const results: T[] = [];
-    this.searchRange(this.root, start, end, results);
-    return results;
+  private overlap(lo1: number, hi1: number, lo2: number, hi2: number): boolean {
+    return lo1 <= hi2 && lo2 <= hi1;
   }
 
-  size(): number {
-    return this.count;
+  private qry(n: INode | null, lo: number, hi: number, res: [number,number][]): void {
+    if (!n || n.maxHigh < lo) return;
+    this.qry(n.left, lo, hi, res);
+    if (this.overlap(n.low, n.high, lo, hi)) res.push([n.low, n.high]);
+    if (n.low <= hi) this.qry(n.right, lo, hi, res);
   }
 
-  private insertNode(node: Interval<T> | null, start: number, end: number, value: T): Interval<T> {
-    if (!node) {
-      return { start, end, value, maxEnd: end, left: null, right: null };
-    }
-    if (start < node.start) {
-      node.left = this.insertNode(node.left, start, end, value);
-    } else {
-      node.right = this.insertNode(node.right, start, end, value);
-    }
-    node.maxEnd = Math.max(node.maxEnd, end);
-    return node;
+  insert(low: number, high: number): void { this.root = this.ins(this.root, low, high); }
+
+  query(low: number, high: number): [number, number][] {
+    const res: [number, number][] = [];
+    this.qry(this.root, low, high, res);
+    return res;
   }
 
-  private searchPoint(node: Interval<T> | null, point: number, results: T[]): void {
-    if (!node || node.maxEnd < point) return;
-    if (node.start <= point && point <= node.end) {
-      results.push(node.value);
-    }
-    this.searchPoint(node.left, point, results);
-    this.searchPoint(node.right, point, results);
-  }
-
-  private searchRange(node: Interval<T> | null, start: number, end: number, results: T[]): void {
-    if (!node || node.maxEnd < start) return;
-    if (node.start <= end && start <= node.end) {
-      results.push(node.value);
-    }
-    this.searchRange(node.left, start, end, results);
-    this.searchRange(node.right, start, end, results);
-  }
+  queryPoint(p: number): [number, number][] { return this.query(p, p); }
 }
