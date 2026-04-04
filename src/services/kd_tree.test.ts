@@ -1,43 +1,30 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { KDTree } from './kd_tree.js';
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { KdTree } from "./kd_tree.js";
 
-describe('KDTree', () => {
-  it('builds from points and finds nearest neighbor', () => {
-    const points = [[2, 3], [5, 4], [9, 6], [4, 7], [8, 1], [7, 2]];
-    const tree = new KDTree(points);
-    const nearest = tree.nearestNeighbor([9, 2]);
-    assert.deepEqual(nearest, [8, 1]);
+describe("KdTree", () => {
+  it("finds nearest neighbor in 2D", () => {
+    const tree = new KdTree([[0, 0], [1, 1], [5, 5], [3, 3]]);
+    const nn = tree.nearestNeighbor([1.1, 1.1]);
+    assert.deepEqual(nn, [1, 1]);
   });
 
-  it('range search returns points within radius', () => {
-    const points = [[1, 1], [5, 5], [3, 3], [7, 7]];
-    const tree = new KDTree(points);
-    const result = tree.rangeSearch([3, 3], 3);
-    assert.ok(result.some(p => p[0] === 1 && p[1] === 1));
-    assert.ok(result.some(p => p[0] === 3 && p[1] === 3));
-    assert.ok(result.some(p => p[0] === 5 && p[1] === 5));
-    assert.ok(!result.some(p => p[0] === 7 && p[1] === 7));
+  it("finds nearest in 3D", () => {
+    const tree = new KdTree([[0, 0, 0], [1, 0, 0], [0, 1, 0]]);
+    const nn = tree.nearestNeighbor([0.9, 0.1, 0]);
+    assert.deepEqual(nn, [1, 0, 0]);
   });
 
-  it('works with 3D points', () => {
-    const points = [[1, 2, 3], [4, 5, 6], [7, 8, 9]];
-    const tree = new KDTree(points);
-    const nearest = tree.nearestNeighbor([4, 5, 5]);
-    assert.deepEqual(nearest, [4, 5, 6]);
+  it("handles single point", () => {
+    const tree = new KdTree([[3, 4]]);
+    assert.deepEqual(tree.nearestNeighbor([0, 0]), [3, 4]);
   });
 
-  it('handles single point', () => {
-    const tree = new KDTree([[1, 2]]);
-    assert.deepEqual(tree.nearestNeighbor([5, 5]), [1, 2]);
-  });
-
-  it('kNearestNeighbors returns k closest points', () => {
-    const points = [[1, 1], [2, 2], [5, 5], [8, 8]];
-    const tree = new KDTree(points);
-    const result = tree.kNearestNeighbors([3, 3], 2);
-    assert.equal(result.length, 2);
-    assert.ok(result.some(p => p[0] === 2 && p[1] === 2));
-    assert.ok(result.some(p => p[0] === 5 && p[1] === 5));
+  it("k nearest neighbors", () => {
+    const tree = new KdTree([[0, 0], [1, 0], [2, 0], [10, 10]]);
+    const knn = tree.kNearestNeighbors([0, 0], 2);
+    assert.equal(knn.length, 2);
+    assert.deepEqual(knn[0], [0, 0]);
+    assert.deepEqual(knn[1], [1, 0]);
   });
 });
