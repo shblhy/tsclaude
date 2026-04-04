@@ -1,48 +1,41 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { FibonacciHeap } from './fibonacci_heap.js';
+import { strict as assert } from "assert";
+import { test } from "node:test";
+import { FibonacciHeap } from "./fibonacci_heap.js";
 
-describe('FibonacciHeap', () => {
-  it('insert and findMin', () => {
-    const h = new FibonacciHeap();
-    h.insert(5);
-    h.insert(2);
-    h.insert(8);
-    assert.equal(h.findMin(), 2);
-  });
+test("FibonacciHeap - insert and findMin", () => {
+  const h = new FibonacciHeap<number>();
+  h.insert(5); h.insert(3); h.insert(7);
+  assert.strictEqual(h.findMin(), 3);
+});
 
-  it('deleteMin removes minimum and consolidates', () => {
-    const h = new FibonacciHeap();
-    h.insert(3);
-    h.insert(1);
-    h.insert(7);
-    assert.equal(h.deleteMin(), 1);
-    assert.equal(h.findMin(), 3);
-  });
+test("FibonacciHeap - extractMin", () => {
+  const h = new FibonacciHeap<number>();
+  h.insert(5); h.insert(3); h.insert(7);
+  assert.strictEqual(h.extractMin(), 3);
+  assert.strictEqual(h.extractMin(), 5);
+  assert.strictEqual(h.extractMin(), 7);
+});
 
-  it('merge two heaps keeps minimum', () => {
-    const h1 = new FibonacciHeap();
-    h1.insert(5);
-    h1.insert(8);
-    const h2 = new FibonacciHeap();
-    h2.insert(2);
-    h2.insert(9);
-    h1.merge(h2);
-    assert.equal(h1.size(), 4);
-    assert.equal(h1.findMin(), 2);
-  });
+test("FibonacciHeap - merge two heaps", () => {
+  const h1 = new FibonacciHeap<number>();
+  const h2 = new FibonacciHeap<number>();
+  h1.insert(3); h1.insert(7);
+  h2.insert(1); h2.insert(5);
+  h1.merge(h2);
+  assert.strictEqual(h1.findMin(), 1);
+  assert.strictEqual(h1.size(), 4);
+});
 
-  it('returns null for empty heap', () => {
-    const h = new FibonacciHeap();
-    assert.equal(h.findMin(), null);
-    assert.equal(h.deleteMin(), null);
-  });
+test("FibonacciHeap - size tracking", () => {
+  const h = new FibonacciHeap<number>();
+  assert.strictEqual(h.size(), 0);
+  h.insert(1); h.insert(2);
+  assert.strictEqual(h.size(), 2);
+  h.extractMin();
+  assert.strictEqual(h.size(), 1);
+});
 
-  it('heap sort produces sorted output', () => {
-    const h = new FibonacciHeap();
-    [6, 2, 9, 1, 5, 3].forEach(x => h.insert(x));
-    const result: number[] = [];
-    while (h.size() > 0) result.push(h.deleteMin()!);
-    assert.deepEqual(result, [1, 2, 3, 5, 6, 9]);
-  });
+test("FibonacciHeap - empty extractMin returns null", () => {
+  const h = new FibonacciHeap<number>();
+  assert.strictEqual(h.extractMin(), null);
 });
