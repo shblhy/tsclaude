@@ -6,6 +6,9 @@
  * - 请求/响应拦截器
  */
 
+import Anthropic from '@anthropic-ai/sdk';
+import type { MessageParam, Tool } from '@anthropic-ai/sdk/resources.js';
+
 export interface ApiClientOptions {
   baseURL: string;
   timeout?: number;
@@ -142,5 +145,122 @@ export class ApiClient {
     }
 
     return `${url}?${query.toString()}`;
+  }
+}
+
+// ─── Anthropic 流式 API 客户端 ────────────────────────────────────────
+
+
+export interface StreamChunk {
+  type: 'text' | 'tool_use' | 'usage' | 'raw_content' | 'thinking' | 'thinking_delta';
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+  content?: import('@anthropic-ai/sdk/resources.js').ContentBlock[];
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
+  };
+}
+
+export interface StreamParams {
+  model: string;
+  system: string;
+  messages: MessageParam[];
+  tools: Tool[];
+  maxTokens: number;
+  temperature?: number;
+  topP?: number;
+  thinking?: { type: 'enabled'; budget_tokens: number };
+  onRetry?: (attempt: number, delay: number, error: any) => void;
+}
+
+export class APIClient {
+  private client: Anthropic;
+
+  constructor(apiKey: string, baseURL?: string) {
+    this.client = new Anthropic({
+      apiKey,
+      ...(baseURL ? { baseURL } : {}),
+    });
+  }
+
+  async *stream(params: StreamParams): AsyncGenerator<StreamChunk> {
+    const { model, system, messages, tools, maxTokens, temperature, topP, thinking, onRetry } = params;
+
+    const body: any = {
+      model,
+      system,
+      messages,
+      tools: tools.length > 0 ? tools : undefined,
+      max_tokens: maxTokens,
+      stream: true,
+      ...(temperature !== undefined ? { temperature } : {}),
+      ...(topP        !== undefined ? { top_p: topP } : {}),
+      ...(thinking    !== undefined ? { thinking }    : {}),
+    };
+
+    const rawContent: any[] = [];
+
+    let attempt = 0;
+    const MAX_RETRIES = 3;
+
+    while (true) {
+      try {
+        const stream = this.client.messages.stream(body);
+
+        for await (const event of stream) {
+          if (event.type === 'content_block_start') {
+            const block = event.content_block;
+            if (block.type === 'thinking') {
+              yield { type: 'thinking' };
+            }
+          } else if (event.type === 'content_block_delta') {
+            const delta = event.delta;
+            if (delta.type === 'text_delta') {
+              yield { type: 'text', text: delta.text };
+            } else if ((delta as any).type === 'thinking_delta') {
+              yield { type: 'thinking_delta', text: (delta as any).thinking };
+            }
+          }
+        }
+
+        const finalMsg = await stream.finalMessage();
+        for (const block of finalMsg.content) {
+          rawContent.push(block);
+          if (block.type === 'tool_use') {
+            yield {
+              type: 'tool_use',
+              id: block.id,
+              name: block.name,
+              input: block.input as Record<string, unknown>,
+            };
+          }
+        }
+        yield { type: 'raw_content', content: rawContent };
+        yield {
+          type: 'usage',
+          usage: {
+            inputTokens: finalMsg.usage.input_tokens,
+            outputTokens: finalMsg.usage.output_tokens,
+            cacheReadTokens: (finalMsg.usage as any).cache_read_input_tokens ?? 0,
+            cacheCreationTokens: (finalMsg.usage as any).cache_creation_input_tokens ?? 0,
+          },
+        };
+        return;
+
+      } catch (err: any) {
+        const retryable = !err.status || err.status >= 500 || err.status === 429;
+        if (!retryable || attempt >= MAX_RETRIES) throw err;
+
+        const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
+        onRetry?.(attempt + 1, delay, err);
+        await new Promise(r => setTimeout(r, delay));
+        attempt++;
+      }
+    }
   }
 }
