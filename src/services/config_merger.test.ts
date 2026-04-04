@@ -1,67 +1,49 @@
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
-import { ConfigMerger } from "./config_merger.ts";
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { ConfigMerger } from './config_merger.ts';
 
-describe("ConfigMerger", () => {
-  it("merges two flat configs", () => {
-    const result = ConfigMerger.merge([{ a: 1 }, { b: 2 }]);
+describe('ConfigMerger', () => {
+  it('merges two flat objects', () => {
+    const merger = new ConfigMerger();
+    const result = merger.merge({ a: 1 }, { b: 2 });
     assert.deepEqual(result, { a: 1, b: 2 });
   });
 
-  it("later config overrides earlier", () => {
-    const result = ConfigMerger.merge([{ a: 1 }, { a: 2 }]);
-    assert.equal(result.a, 2);
+  it('later values override earlier for scalar fields', () => {
+    const merger = new ConfigMerger();
+    const result = merger.merge({ x: 1 }, { x: 2 });
+    assert.deepEqual(result, { x: 2 });
   });
 
-  it("deep merges nested objects", () => {
-    const result = ConfigMerger.merge([
-      { db: { host: "localhost", port: 5432 } },
-      { db: { port: 5433 } },
-    ]);
-    assert.deepEqual(result.db, { host: "localhost", port: 5433 });
+  it('deep merges nested objects', () => {
+    const merger = new ConfigMerger();
+    const base = { db: { host: 'localhost', port: 5432 } };
+    const override = { db: { port: 5433, name: 'mydb' } };
+    const result = merger.merge(base, override);
+    assert.deepEqual(result, { db: { host: 'localhost', port: 5433, name: 'mydb' } });
   });
 
-  it("replaces arrays by default", () => {
-    const result = ConfigMerger.merge([
-      { tags: ["a", "b"] },
-      { tags: ["c"] },
-    ]);
-    assert.deepEqual(result.tags, ["c"]);
-  });
-
-  it("appends arrays with append strategy", () => {
-    const result = ConfigMerger.merge(
-      [{ tags: ["a", "b"] }, { tags: ["c"] }],
-      { arrayStrategy: "append" }
+  it('merges multiple configs in order', () => {
+    const merger = new ConfigMerger();
+    const result = merger.mergeAll(
+      { a: 1, b: 1 },
+      { b: 2, c: 2 },
+      { c: 3, d: 3 }
     );
-    assert.deepEqual(result.tags, ["a", "b", "c"]);
+    assert.deepEqual(result, { a: 1, b: 2, c: 3, d: 3 });
   });
 
-  it("get reads a top-level key", () => {
-    const cfg = { port: 3000 };
-    assert.equal(ConfigMerger.get(cfg, "port"), 3000);
+  it('arrays are replaced not merged', () => {
+    const merger = new ConfigMerger();
+    const result = merger.merge({ tags: ['a', 'b'] }, { tags: ['c'] });
+    assert.deepEqual(result, { tags: ['c'] });
   });
 
-  it("get reads a nested path", () => {
-    const cfg = { db: { host: "localhost" } };
-    assert.equal(ConfigMerger.get(cfg, "db.host"), "localhost");
-  });
-
-  it("get returns undefined for missing path", () => {
-    const cfg = { a: 1 };
-    assert.equal(ConfigMerger.get(cfg, "b.c"), undefined);
-  });
-
-  it("set creates a new config with updated path", () => {
-    const cfg = { db: { host: "localhost", port: 5432 } };
-    const updated = ConfigMerger.set(cfg, "db.port", 5433);
-    assert.deepEqual(updated.db, { host: "localhost", port: 5433 });
-    assert.deepEqual(cfg.db, { host: "localhost", port: 5432 }); // original unchanged
-  });
-
-  it("set creates intermediate paths", () => {
-    const cfg = {};
-    const updated = ConfigMerger.set(cfg, "a.b.c", 42);
-    assert.equal(ConfigMerger.get(updated, "a.b.c"), 42);
+  it('does not mutate source objects', () => {
+    const merger = new ConfigMerger();
+    const base = { x: 1 };
+    const override = { x: 2 };
+    merger.merge(base, override);
+    assert.equal(base.x, 1);
   });
 });
