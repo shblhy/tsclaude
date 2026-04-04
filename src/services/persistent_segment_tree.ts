@@ -1,62 +1,71 @@
-// Persistent Segment Tree: supports point update with version history
-// Each update creates a new version by path copying (O(log n) nodes per update)
-
+/**
+ * Persistent Segment Tree (functional / version-controlled segment tree).
+ * Each update creates a new root, sharing unchanged nodes with previous versions.
+ * Supports O(log n) point update and range-sum query per version.
+ */
 interface Node {
-  left: number;  // index in node pool
-  right: number;
   sum: number;
+  left: Node | null;
+  right: Node | null;
 }
 
-const NULL = 0;
+function makeNode(sum: number, left: Node | null, right: Node | null): Node {
+  return { sum, left, right };
+}
 
-export class PersistentSegmentTree {
+export class PersistentSegTree {
   private n: number;
-  private pool: Node[] = [{ left: NULL, right: NULL, sum: 0 }]; // pool[0] is null node
+  private roots: Node[];
 
-  constructor(n: number) {
-    this.n = n;
-  }
-
-  private newNode(left: number, right: number, sum: number): number {
-    this.pool.push({ left, right, sum });
-    return this.pool.length - 1;
-  }
-
-  build(arr: number[]): number {
-    return this._build(arr, 0, this.n - 1);
-  }
-
-  private _build(arr: number[], l: number, r: number): number {
-    if (l === r) return this.newNode(NULL, NULL, arr[l] ?? 0);
-    const mid = (l + r) >> 1;
-    const lc = this._build(arr, l, mid);
-    const rc = this._build(arr, mid + 1, r);
-    return this.newNode(lc, rc, this.pool[lc].sum + this.pool[rc].sum);
-  }
-
-  // Returns new root after setting index pos to val
-  update(root: number, l: number, r: number, pos: number, val: number): number {
-    if (l === r) return this.newNode(NULL, NULL, val);
-    const mid = (l + r) >> 1;
-    const node = this.pool[root];
-    if (pos <= mid) {
-      const lc = this.update(node.left, l, mid, pos, val);
-      return this.newNode(lc, node.right, this.pool[lc].sum + this.pool[node.right].sum);
-    } else {
-      const rc = this.update(node.right, mid + 1, r, pos, val);
-      return this.newNode(node.left, rc, this.pool[node.left].sum + this.pool[rc].sum);
+  constructor(arr: number[]) {
+    this.n = arr.length;
+    this.roots = [];
+    if (this.n > 0) {
+      const root = this.build(arr, 0, this.n - 1);
+      this.roots.push(root);
     }
   }
 
-  // Sum in [ql, qr] using version rooted at root
-  query(root: number, l: number, r: number, ql: number, qr: number): number {
-    if (root === NULL) return 0;
-    if (ql <= l && r <= qr) return this.pool[root].sum;
+  private build(arr: number[], l: number, r: number): Node {
+    if (l === r) return makeNode(arr[l], null, null);
     const mid = (l + r) >> 1;
-    const node = this.pool[root];
-    let res = 0;
-    if (ql <= mid) res += this.query(node.left, l, mid, ql, qr);
-    if (qr > mid) res += this.query(node.right, mid + 1, r, ql, qr);
-    return res;
+    const left = this.build(arr, l, mid);
+    const right = this.build(arr, mid + 1, r);
+    return makeNode(left.sum + right.sum, left, right);
+  }
+
+  /** Create new version by updating index idx to val, based on given version */
+  update(baseVersion: number, idx: number, val: number): void {
+    const newRoot = this._update(this.roots[baseVersion], 0, this.n - 1, idx, val);
+    this.roots.push(newRoot);
+  }
+
+  private _update(node: Node, l: number, r: number, idx: number, val: number): Node {
+    if (l === r) return makeNode(val, null, null);
+    const mid = (l + r) >> 1;
+    if (idx <= mid) {
+      const newLeft = this._update(node.left!, l, mid, idx, val);
+      return makeNode(newLeft.sum + node.right!.sum, newLeft, node.right);
+    } else {
+      const newRight = this._update(node.right!, mid + 1, r, idx, val);
+      return makeNode(node.left!.sum + newRight.sum, node.left, newRight);
+    }
+  }
+
+  /** Range sum query [ql, qr] on given version */
+  query(version: number, ql: number, qr: number): number {
+    return this._query(this.roots[version], 0, this.n - 1, ql, qr);
+  }
+
+  private _query(node: Node | null, l: number, r: number, ql: number, qr: number): number {
+    if (!node || qr < l || r < ql) return 0;
+    if (ql <= l && r <= qr) return node.sum;
+    const mid = (l + r) >> 1;
+    return this._query(node.left, l, mid, ql, qr) +
+           this._query(node.right, mid + 1, r, ql, qr);
+  }
+
+  versionCount(): number {
+    return this.roots.length;
   }
 }
