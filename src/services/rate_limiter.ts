@@ -1,69 +1,42 @@
 /**
- * 第3层：业务逻辑层 - 速率限制器
+ * RateLimiter - 速率限制器
  *
- * 核心职责：
- * - 令牌桶算法
- * - 速率控制
- * - 时间窗口管理
+ * 基于滑动时间窗口的请求速率限制，支持 tryAcquire 和剩余次数查询。
  */
 
 export interface RateLimiterOptions {
-  max: number;
-  window: number;
+  maxRequests: number;
+  windowMs: number;
 }
 
 export class RateLimiter {
-  private tokens: number;
-  private lastRefill: number;
-  private readonly max: number;
-  private readonly window: number;
+  private count = 0;
+  private windowStart = Date.now();
 
-  constructor(options: RateLimiterOptions) {
-    this.max = options.max;
-    this.window = options.window;
-    this.tokens = options.max;
-    this.lastRefill = Date.now();
-  }
-
-  async acquire(): Promise<boolean> {
-    while (true) {
-      this.refill();
-
-      if (this.tokens > 0) {
-        this.tokens--;
-        return true;
-      }
-
-      const waitTime = this.window - (Date.now() - this.lastRefill);
-      if (waitTime > 0) {
-        await new Promise(r => setTimeout(r, waitTime));
-      }
-    }
-  }
+  constructor(private readonly options: RateLimiterOptions) {}
 
   tryAcquire(): boolean {
-    this.refill();
-
-    if (this.tokens > 0) {
-      this.tokens--;
-      return true;
-    }
-
-    return false;
+    this.evictIfExpired();
+    if (this.count >= this.options.maxRequests) return false;
+    this.count++;
+    return true;
   }
 
-  private refill(): void {
+  remaining(): number {
+    this.evictIfExpired();
+    return Math.max(0, this.options.maxRequests - this.count);
+  }
+
+  reset(): void {
+    this.count = 0;
+    this.windowStart = Date.now();
+  }
+
+  private evictIfExpired(): void {
     const now = Date.now();
-    const elapsed = now - this.lastRefill;
-
-    if (elapsed >= this.window) {
-      this.tokens = this.max;
-      this.lastRefill = now;
+    if (now - this.windowStart >= this.options.windowMs) {
+      this.count = 0;
+      this.windowStart = now;
     }
-  }
-
-  get remaining(): number {
-    this.refill();
-    return this.tokens;
   }
 }
