@@ -3,56 +3,48 @@ import assert from 'node:assert/strict';
 import { IntervalTree } from './interval_tree.ts';
 
 describe('IntervalTree', () => {
-  it('starts empty', () => {
-    const tree = new IntervalTree();
-    assert.equal(tree.size, 0);
+  it('should find intervals that overlap a point', () => {
+    const tree = new IntervalTree<string>();
+    tree.insert(1, 5, 'A');
+    tree.insert(3, 8, 'B');
+    tree.insert(9, 12, 'C');
+    const results = tree.queryPoint(4);
+    assert.equal(results.length, 2);
+    assert.ok(results.includes('A'));
+    assert.ok(results.includes('B'));
   });
 
-  it('adds and queries point overlap', () => {
-    const tree = new IntervalTree();
-    tree.add({ start: 1, end: 5 });
-    tree.add({ start: 3, end: 8 });
-    tree.add({ start: 10, end: 15 });
-    const results = tree.queryPoint(4);
+  it('should return empty array for no matches', () => {
+    const tree = new IntervalTree<string>();
+    tree.insert(1, 3, 'X');
+    const results = tree.queryPoint(5);
+    assert.deepEqual(results, []);
+  });
+
+  it('should find intervals overlapping a range', () => {
+    const tree = new IntervalTree<number>();
+    tree.insert(0, 5, 1);
+    tree.insert(4, 9, 2);
+    tree.insert(10, 15, 3);
+    const results = tree.queryRange(3, 6);
+    assert.equal(results.length, 2);
+    assert.ok(results.includes(1));
+    assert.ok(results.includes(2));
+  });
+
+  it('should include boundary-touching intervals', () => {
+    const tree = new IntervalTree<string>();
+    tree.insert(1, 5, 'start');
+    tree.insert(5, 9, 'end');
+    const results = tree.queryPoint(5);
     assert.equal(results.length, 2);
   });
 
-  it('queryPoint returns empty for no overlap', () => {
-    const tree = new IntervalTree();
-    tree.add({ start: 10, end: 20 });
-    assert.equal(tree.queryPoint(5).length, 0);
-  });
-
-  it('queryInterval finds overlapping ranges', () => {
-    const tree = new IntervalTree();
-    tree.add({ start: 1, end: 5 });
-    tree.add({ start: 6, end: 10 });
-    tree.add({ start: 3, end: 8 });
-    const r = tree.queryInterval(4, 7);
-    assert.equal(r.length, 3);
-  });
-
-  it('hasOverlap returns correct results', () => {
-    const tree = new IntervalTree();
-    tree.add({ start: 5, end: 10 });
-    assert.equal(tree.hasOverlap(8, 12), true);
-    assert.equal(tree.hasOverlap(11, 15), false);
-  });
-
-  it('remove deletes interval', () => {
-    const tree = new IntervalTree();
-    tree.add({ start: 1, end: 3 });
-    assert.equal(tree.remove(1, 3), true);
-    assert.equal(tree.size, 0);
-  });
-
-  it('remove returns false for missing interval', () => {
-    const tree = new IntervalTree();
-    assert.equal(tree.remove(5, 10), false);
-  });
-
-  it('throws for invalid interval', () => {
-    const tree = new IntervalTree();
-    assert.throws(() => tree.add({ start: 5, end: 3 }));
+  it('should report size correctly', () => {
+    const tree = new IntervalTree<string>();
+    assert.equal(tree.size(), 0);
+    tree.insert(1, 2, 'a');
+    tree.insert(3, 4, 'b');
+    assert.equal(tree.size(), 2);
   });
 });

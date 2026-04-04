@@ -1,63 +1,70 @@
 /**
  * IntervalTree - 区间树
  *
- * 存储和查询区间（ranges）的数据结构。
- * 支持查询与给定点或区间重叠的所有区间，
- * 适用于日历事件查询、代码区间分析等场景。
+ * 支持区间插入和点/范围查询的数据结构。
  */
-
-export interface Interval {
+interface Interval<T> {
   start: number;
   end: number;
-  data?: unknown;
+  value: T;
+  maxEnd: number;
+  left: Interval<T> | null;
+  right: Interval<T> | null;
 }
 
-export class IntervalTree {
-  private intervals: Interval[] = [];
+export class IntervalTree<T> {
+  private root: Interval<T> | null = null;
+  private count = 0;
 
-  /** 添加区间 */
-  add(interval: Interval): void {
-    if (interval.start > interval.end) {
-      throw new Error('Interval start must be <= end');
+  insert(start: number, end: number, value: T): void {
+    this.root = this.insertNode(this.root, start, end, value);
+    this.count++;
+  }
+
+  queryPoint(point: number): T[] {
+    const results: T[] = [];
+    this.searchPoint(this.root, point, results);
+    return results;
+  }
+
+  queryRange(start: number, end: number): T[] {
+    const results: T[] = [];
+    this.searchRange(this.root, start, end, results);
+    return results;
+  }
+
+  size(): number {
+    return this.count;
+  }
+
+  private insertNode(node: Interval<T> | null, start: number, end: number, value: T): Interval<T> {
+    if (!node) {
+      return { start, end, value, maxEnd: end, left: null, right: null };
     }
-    this.intervals.push({ ...interval });
+    if (start < node.start) {
+      node.left = this.insertNode(node.left, start, end, value);
+    } else {
+      node.right = this.insertNode(node.right, start, end, value);
+    }
+    node.maxEnd = Math.max(node.maxEnd, end);
+    return node;
   }
 
-  /** 删除区间（按引用匹配 start 和 end） */
-  remove(start: number, end: number): boolean {
-    const idx = this.intervals.findIndex(i => i.start === start && i.end === end);
-    if (idx < 0) return false;
-    this.intervals.splice(idx, 1);
-    return true;
+  private searchPoint(node: Interval<T> | null, point: number, results: T[]): void {
+    if (!node || node.maxEnd < point) return;
+    if (node.start <= point && point <= node.end) {
+      results.push(node.value);
+    }
+    this.searchPoint(node.left, point, results);
+    this.searchPoint(node.right, point, results);
   }
 
-  /** 查询与点 point 重叠的所有区间 */
-  queryPoint(point: number): Interval[] {
-    return this.intervals.filter(i => i.start <= point && point <= i.end);
-  }
-
-  /** 查询与区间 [start, end] 重叠的所有区间 */
-  queryInterval(start: number, end: number): Interval[] {
-    return this.intervals.filter(i => i.start <= end && i.end >= start);
-  }
-
-  /** 检查区间 [start, end] 是否与任何已存储区间重叠 */
-  hasOverlap(start: number, end: number): boolean {
-    return this.intervals.some(i => i.start <= end && i.end >= start);
-  }
-
-  /** 获取存储的区间数量 */
-  get size(): number {
-    return this.intervals.length;
-  }
-
-  /** 清空 */
-  clear(): void {
-    this.intervals = [];
-  }
-
-  /** 获取所有区间（按 start 排序） */
-  all(): Interval[] {
-    return [...this.intervals].sort((a, b) => a.start - b.start);
+  private searchRange(node: Interval<T> | null, start: number, end: number, results: T[]): void {
+    if (!node || node.maxEnd < start) return;
+    if (node.start <= end && start <= node.end) {
+      results.push(node.value);
+    }
+    this.searchRange(node.left, start, end, results);
+    this.searchRange(node.right, start, end, results);
   }
 }
