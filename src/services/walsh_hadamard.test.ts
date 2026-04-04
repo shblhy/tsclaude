@@ -6,7 +6,7 @@ describe("WalshHadamard", () => {
   it("transforms [1,0,1,0]", () => {
     const wh = new WalshHadamard();
     const result = wh.transform([1, 0, 1, 0]);
-    assert.deepEqual(result, [2, 0, 2, 0]);
+    assert.deepEqual(result, [2, 2, 0, 0]);
   });
 
   it("inverse transform recovers original", () => {
