@@ -1,18 +1,18 @@
-/**
- * Segment Tree Beats (Ji Driver Segmentation / Chtholly Tree variant)
- * Supports range chmin, chmax, add operations with O(n log^2 n) amortized complexity.
- * Maintains: max, second_max, max_count, min, second_min, min_count, sum per node.
- */
+// Segment Tree Beats (Ji Driver Segmentation)
+// Supports range chmin, range chmax, range add, range sum/max/min queries
+// O(n log^2 n) amortized for chmin/chmax operations
 
 interface Node {
-  max: number;
-  secMax: number;
-  maxCnt: number;
-  min: number;
-  secMin: number;
-  minCnt: number;
+  max1: number;   // first maximum
+  max2: number;   // second maximum (strict)
+  cntMax: number; // count of max elements
+  min1: number;   // first minimum
+  min2: number;   // second minimum (strict)
+  cntMin: number;
   sum: number;
-  addLazy: number;
+  lazyAdd: number;
+  lazyChmin: number;  // pending chmin (infinity = none)
+  lazyChmax: number;  // pending chmax (-infinity = none)
 }
 
 export class SegmentTreeBeats {
@@ -21,246 +21,209 @@ export class SegmentTreeBeats {
 
   constructor(arr: number[]) {
     this.n = arr.length;
-    this.tree = new Array(4 * this.n).fill(null).map(() => this.emptyNode());
+    this.tree = new Array(4 * this.n);
+    for (let i = 0; i < this.tree.length; i++) {
+      this.tree[i] = { max1: -Infinity, max2: -Infinity, cntMax: 0, min1: Infinity, min2: Infinity, cntMin: 0, sum: 0, lazyAdd: 0, lazyChmin: Infinity, lazyChmax: -Infinity };
+    }
     if (this.n > 0) this.build(arr, 1, 0, this.n - 1);
-  }
-
-  private emptyNode(): Node {
-    return {
-      max: -Infinity,
-      secMax: -Infinity,
-      maxCnt: 0,
-      min: Infinity,
-      secMin: Infinity,
-      minCnt: 0,
-      sum: 0,
-      addLazy: 0,
-    };
   }
 
   private build(arr: number[], node: number, l: number, r: number): void {
     if (l === r) {
-      const v = arr[l];
-      this.tree[node] = {
-        max: v,
-        secMax: -Infinity,
-        maxCnt: 1,
-        min: v,
-        secMin: Infinity,
-        minCnt: 1,
-        sum: v,
-        addLazy: 0,
-      };
+      this.tree[node] = { max1: arr[l], max2: -Infinity, cntMax: 1, min1: arr[l], min2: Infinity, cntMin: 1, sum: arr[l], lazyAdd: 0, lazyChmin: Infinity, lazyChmax: -Infinity };
       return;
     }
     const mid = (l + r) >> 1;
     this.build(arr, 2 * node, l, mid);
     this.build(arr, 2 * node + 1, mid + 1, r);
-    this.pushUp(node, r - l + 1);
+    this.pushUp(node);
   }
 
-  private pushUp(node: number, size: number): void {
-    const L = this.tree[2 * node];
-    const R = this.tree[2 * node + 1];
-    const t = this.tree[node];
-    t.sum = L.sum + R.sum;
-
-    // Merge max info
-    if (L.max === R.max) {
-      t.max = L.max;
-      t.maxCnt = L.maxCnt + R.maxCnt;
-      t.secMax = Math.max(L.secMax, R.secMax);
-    } else if (L.max > R.max) {
-      t.max = L.max;
-      t.maxCnt = L.maxCnt;
-      t.secMax = Math.max(L.secMax, R.max);
-    } else {
-      t.max = R.max;
-      t.maxCnt = R.maxCnt;
-      t.secMax = Math.max(L.max, R.secMax);
-    }
-
-    // Merge min info
-    if (L.min === R.min) {
-      t.min = L.min;
-      t.minCnt = L.minCnt + R.minCnt;
-      t.secMin = Math.min(L.secMin, R.secMin);
-    } else if (L.min < R.min) {
-      t.min = L.min;
-      t.minCnt = L.minCnt;
-      t.secMin = Math.min(L.secMin, R.min);
-    } else {
-      t.min = R.min;
-      t.minCnt = R.minCnt;
-      t.secMin = Math.min(L.min, R.secMin);
-    }
+  private pushUp(node: number): void {
+    const L = this.tree[2 * node], R = this.tree[2 * node + 1], N = this.tree[node];
+    N.sum = L.sum + R.sum;
+    if (L.max1 === R.max1) { N.max1 = L.max1; N.cntMax = L.cntMax + R.cntMax; N.max2 = Math.max(L.max2, R.max2); }
+    else if (L.max1 > R.max1) { N.max1 = L.max1; N.cntMax = L.cntMax; N.max2 = Math.max(L.max2, R.max1); }
+    else { N.max1 = R.max1; N.cntMax = R.cntMax; N.max2 = Math.max(L.max1, R.max2); }
+    if (L.min1 === R.min1) { N.min1 = L.min1; N.cntMin = L.cntMin + R.cntMin; N.min2 = Math.min(L.min2, R.min2); }
+    else if (L.min1 < R.min1) { N.min1 = L.min1; N.cntMin = L.cntMin; N.min2 = Math.min(L.min2, R.min1); }
+    else { N.min1 = R.min1; N.cntMin = R.cntMin; N.min2 = Math.min(L.min1, R.min2); }
   }
 
-  private applyAdd(node: number, size: number, val: number): void {
-    const t = this.tree[node];
-    t.sum += val * size;
-    t.max += val;
-    if (t.secMax !== -Infinity) t.secMax += val;
-    t.min += val;
-    if (t.secMin !== Infinity) t.secMin += val;
-    t.addLazy += val;
+  private applyAdd(node: number, v: number): void {
+    const N = this.tree[node];
+    N.sum += v * (/* count */ this.subtreeSize(node));
+    N.max1 += v; if (N.max2 !== -Infinity) N.max2 += v;
+    N.min1 += v; if (N.min2 !== Infinity) N.min2 += v;
+    N.lazyAdd += v;
+    if (N.lazyChmin !== Infinity) N.lazyChmin += v;
+    if (N.lazyChmax !== -Infinity) N.lazyChmax += v;
   }
 
-  private applyChmin(node: number, size: number, val: number): void {
-    const t = this.tree[node];
-    if (val >= t.max) return;
-    t.sum -= (t.max - val) * t.maxCnt;
-    if (t.min === t.max) t.min = val;
-    t.max = val;
+  private subtreeSizes: number[] = [];
+
+  private applyChmin(node: number, v: number): void {
+    const N = this.tree[node];
+    if (v >= N.max1) return;
+    N.sum -= (N.max1 - v) * N.cntMax;
+    if (N.min1 === N.max1) N.min1 = v;
+    if (N.min2 === N.max1) N.min2 = v; // edge case
+    N.max1 = v;
+    N.lazyChmin = Math.min(N.lazyChmin, v);
+    // also limit lazyChmax
+    if (N.lazyChmax > v) N.lazyChmax = v;
   }
 
-  private applyChmax(node: number, size: number, val: number): void {
-    const t = this.tree[node];
-    if (val <= t.min) return;
-    t.sum += (val - t.min) * t.minCnt;
-    if (t.max === t.min) t.max = val;
-    t.min = val;
+  private applyChmax(node: number, v: number): void {
+    const N = this.tree[node];
+    if (v <= N.min1) return;
+    N.sum += (v - N.min1) * N.cntMin;
+    if (N.max1 === N.min1) N.max1 = v;
+    if (N.max2 === N.min1) N.max2 = v;
+    N.min1 = v;
+    N.lazyChmax = Math.max(N.lazyChmax, v);
+    if (N.lazyChmin < v) N.lazyChmin = v;
+  }
+
+  // We track sizes per node
+  private sizes: Map<number, number> = new Map();
+
+  private getSize(node: number, l: number, r: number): number {
+    return r - l + 1;
   }
 
   private pushDown(node: number, l: number, r: number): void {
     const mid = (l + r) >> 1;
-    const lSize = mid - l + 1;
-    const rSize = r - mid;
-    const t = this.tree[node];
-
-    if (t.addLazy !== 0) {
-      this.applyAdd(2 * node, lSize, t.addLazy);
-      this.applyAdd(2 * node + 1, rSize, t.addLazy);
-      t.addLazy = 0;
+    const N = this.tree[node];
+    if (N.lazyAdd !== 0) {
+      this.applyAddWithSize(2 * node, l, mid, N.lazyAdd);
+      this.applyAddWithSize(2 * node + 1, mid + 1, r, N.lazyAdd);
+      N.lazyAdd = 0;
     }
-
-    // Push chmin
-    if (t.max < this.tree[2 * node].max) {
-      this.applyChmin(2 * node, lSize, t.max);
+    if (N.lazyChmin !== Infinity) {
+      this.applyChminNode(2 * node, N.lazyChmin);
+      this.applyChminNode(2 * node + 1, N.lazyChmin);
+      N.lazyChmin = Infinity;
     }
-    if (t.max < this.tree[2 * node + 1].max) {
-      this.applyChmin(2 * node + 1, rSize, t.max);
-    }
-
-    // Push chmax
-    if (t.min > this.tree[2 * node].min) {
-      this.applyChmax(2 * node, lSize, t.min);
-    }
-    if (t.min > this.tree[2 * node + 1].min) {
-      this.applyChmax(2 * node + 1, rSize, t.min);
+    if (N.lazyChmax !== -Infinity) {
+      this.applyChmaxNode(2 * node, N.lazyChmax);
+      this.applyChmaxNode(2 * node + 1, N.lazyChmax);
+      N.lazyChmax = -Infinity;
     }
   }
 
-  private updateAdd(
-    node: number,
-    l: number,
-    r: number,
-    ql: number,
-    qr: number,
-    val: number
-  ): void {
-    if (ql > r || qr < l) return;
-    if (ql <= l && r <= qr) {
-      this.applyAdd(node, r - l + 1, val);
-      return;
-    }
+  private applyAddWithSize(node: number, l: number, r: number, v: number): void {
+    const N = this.tree[node];
+    N.sum += v * (r - l + 1);
+    N.max1 += v; if (N.max2 !== -Infinity) N.max2 += v;
+    N.min1 += v; if (N.min2 !== Infinity) N.min2 += v;
+    N.lazyAdd += v;
+    if (N.lazyChmin !== Infinity) N.lazyChmin += v;
+    if (N.lazyChmax !== -Infinity) N.lazyChmax += v;
+  }
+
+  private applyChminNode(node: number, v: number): void {
+    const N = this.tree[node];
+    if (v >= N.max1) return;
+    N.sum -= (N.max1 - v) * N.cntMax;
+    if (N.min1 === N.max1) N.min1 = v;
+    N.max1 = v;
+    if (N.lazyChmin !== Infinity) N.lazyChmin = Math.min(N.lazyChmin, v);
+    else N.lazyChmin = v;
+    if (N.lazyChmax > v) N.lazyChmax = v;
+  }
+
+  private applyChmaxNode(node: number, v: number): void {
+    const N = this.tree[node];
+    if (v <= N.min1) return;
+    N.sum += (v - N.min1) * N.cntMin;
+    if (N.max1 === N.min1) N.max1 = v;
+    N.min1 = v;
+    if (N.lazyChmax !== -Infinity) N.lazyChmax = Math.max(N.lazyChmax, v);
+    else N.lazyChmax = v;
+    if (N.lazyChmin < v) N.lazyChmin = v;
+  }
+
+  private subtreeSize(node: number): number {
+    // not used in new impl
+    return 1;
+  }
+
+  private updateAdd(node: number, l: number, r: number, ql: number, qr: number, v: number): void {
+    if (qr < l || r < ql) return;
+    if (ql <= l && r <= qr) { this.applyAddWithSize(node, l, r, v); return; }
     this.pushDown(node, l, r);
     const mid = (l + r) >> 1;
-    this.updateAdd(2 * node, l, mid, ql, qr, val);
-    this.updateAdd(2 * node + 1, mid + 1, r, ql, qr, val);
-    this.pushUp(node, r - l + 1);
+    this.updateAdd(2 * node, l, mid, ql, qr, v);
+    this.updateAdd(2 * node + 1, mid + 1, r, ql, qr, v);
+    this.pushUp(node);
   }
 
-  private updateChmin(
-    node: number,
-    l: number,
-    r: number,
-    ql: number,
-    qr: number,
-    val: number
-  ): void {
-    if (ql > r || qr < l || val >= this.tree[node].max) return;
-    if (ql <= l && r <= qr && val > this.tree[node].secMax) {
-      this.applyChmin(node, r - l + 1, val);
-      return;
-    }
+  private updateChmin(node: number, l: number, r: number, ql: number, qr: number, v: number): void {
+    if (qr < l || r < ql || this.tree[node].max1 <= v) return;
+    if (ql <= l && r <= qr && this.tree[node].max2 < v) { this.applyChminNode(node, v); return; }
     this.pushDown(node, l, r);
     const mid = (l + r) >> 1;
-    this.updateChmin(2 * node, l, mid, ql, qr, val);
-    this.updateChmin(2 * node + 1, mid + 1, r, ql, qr, val);
-    this.pushUp(node, r - l + 1);
+    this.updateChmin(2 * node, l, mid, ql, qr, v);
+    this.updateChmin(2 * node + 1, mid + 1, r, ql, qr, v);
+    this.pushUp(node);
   }
 
-  private updateChmax(
-    node: number,
-    l: number,
-    r: number,
-    ql: number,
-    qr: number,
-    val: number
-  ): void {
-    if (ql > r || qr < l || val <= this.tree[node].min) return;
-    if (ql <= l && r <= qr && val < this.tree[node].secMin) {
-      this.applyChmax(node, r - l + 1, val);
-      return;
-    }
+  private updateChmax(node: number, l: number, r: number, ql: number, qr: number, v: number): void {
+    if (qr < l || r < ql || this.tree[node].min1 >= v) return;
+    if (ql <= l && r <= qr && this.tree[node].min2 > v) { this.applyChmaxNode(node, v); return; }
     this.pushDown(node, l, r);
     const mid = (l + r) >> 1;
-    this.updateChmax(2 * node, l, mid, ql, qr, val);
-    this.updateChmax(2 * node + 1, mid + 1, r, ql, qr, val);
-    this.pushUp(node, r - l + 1);
+    this.updateChmax(2 * node, l, mid, ql, qr, v);
+    this.updateChmax(2 * node + 1, mid + 1, r, ql, qr, v);
+    this.pushUp(node);
   }
 
-  private queryRange(
-    node: number,
-    l: number,
-    r: number,
-    ql: number,
-    qr: number,
-    type: "max" | "min" | "sum"
-  ): number {
-    if (ql > r || qr < l) {
-      if (type === "max") return -Infinity;
-      if (type === "min") return Infinity;
-      return 0;
-    }
-    if (ql <= l && r <= qr) return this.tree[node][type];
+  private querySum_(node: number, l: number, r: number, ql: number, qr: number): number {
+    if (qr < l || r < ql) return 0;
+    if (ql <= l && r <= qr) return this.tree[node].sum;
     this.pushDown(node, l, r);
     const mid = (l + r) >> 1;
-    const lv = this.queryRange(2 * node, l, mid, ql, qr, type);
-    const rv = this.queryRange(2 * node + 1, mid + 1, r, ql, qr, type);
-    if (type === "max") return Math.max(lv, rv);
-    if (type === "min") return Math.min(lv, rv);
-    return lv + rv;
+    return this.querySum_(2 * node, l, mid, ql, qr) + this.querySum_(2 * node + 1, mid + 1, r, ql, qr);
   }
 
-  /** Range add: add val to [l, r] */
-  add(l: number, r: number, val: number): void {
-    this.updateAdd(1, 0, this.n - 1, l, r, val);
+  private queryMax_(node: number, l: number, r: number, ql: number, qr: number): number {
+    if (qr < l || r < ql) return -Infinity;
+    if (ql <= l && r <= qr) return this.tree[node].max1;
+    this.pushDown(node, l, r);
+    const mid = (l + r) >> 1;
+    return Math.max(this.queryMax_(2 * node, l, mid, ql, qr), this.queryMax_(2 * node + 1, mid + 1, r, ql, qr));
   }
 
-  /** Range chmin: set each element to min(element, val) in [l, r] */
-  chmin(l: number, r: number, val: number): void {
-    this.updateChmin(1, 0, this.n - 1, l, r, val);
+  private queryMin_(node: number, l: number, r: number, ql: number, qr: number): number {
+    if (qr < l || r < ql) return Infinity;
+    if (ql <= l && r <= qr) return this.tree[node].min1;
+    this.pushDown(node, l, r);
+    const mid = (l + r) >> 1;
+    return Math.min(this.queryMin_(2 * node, l, mid, ql, qr), this.queryMin_(2 * node + 1, mid + 1, r, ql, qr));
   }
 
-  /** Range chmax: set each element to max(element, val) in [l, r] */
-  chmax(l: number, r: number, val: number): void {
-    this.updateChmax(1, 0, this.n - 1, l, r, val);
+  rangeAdd(l: number, r: number, v: number): void {
+    this.updateAdd(1, 0, this.n - 1, l, r, v);
   }
 
-  /** Query max in [l, r] */
-  queryMax(l: number, r: number): number {
-    return this.queryRange(1, 0, this.n - 1, l, r, "max");
+  rangeChmin(l: number, r: number, v: number): void {
+    this.updateChmin(1, 0, this.n - 1, l, r, v);
   }
 
-  /** Query min in [l, r] */
-  queryMin(l: number, r: number): number {
-    return this.queryRange(1, 0, this.n - 1, l, r, "min");
+  rangeChmax(l: number, r: number, v: number): void {
+    this.updateChmax(1, 0, this.n - 1, l, r, v);
   }
 
-  /** Query sum in [l, r] */
   querySum(l: number, r: number): number {
-    return this.queryRange(1, 0, this.n - 1, l, r, "sum");
+    return this.querySum_(1, 0, this.n - 1, l, r);
+  }
+
+  queryMax(l: number, r: number): number {
+    return this.queryMax_(1, 0, this.n - 1, l, r);
+  }
+
+  queryMin(l: number, r: number): number {
+    return this.queryMin_(1, 0, this.n - 1, l, r);
   }
 }
