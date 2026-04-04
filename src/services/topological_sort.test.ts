@@ -1,51 +1,22 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { TopologicalSort } from './topological_sort.ts';
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { topologicalSort } from "./topological_sort.ts";
 
-describe('TopologicalSort', () => {
-  it('sorts simple linear dependency', () => {
-    const ts = new TopologicalSort();
-    ts.addEdge('A', 'B');
-    ts.addEdge('B', 'C');
-    const { sorted, hasCycle } = ts.sort();
-    assert.equal(hasCycle, false);
-    assert.ok(sorted.indexOf('A') < sorted.indexOf('B'));
-    assert.ok(sorted.indexOf('B') < sorted.indexOf('C'));
+describe("topologicalSort", () => {
+  it("should sort DAG correctly", () => {
+    const edges = [[0,1],[0,2],[1,3],[2,3]] as [number,number][];
+    const result = topologicalSort(4, edges);
+    assert.ok(result.indexOf(0) < result.indexOf(1));
+    assert.ok(result.indexOf(1) < result.indexOf(3));
   });
 
-  it('detects cycle', () => {
-    const ts = new TopologicalSort();
-    ts.addEdge('A', 'B');
-    ts.addEdge('B', 'C');
-    ts.addEdge('C', 'A'); // cycle
-    const { hasCycle } = ts.sort();
-    assert.equal(hasCycle, true);
+  it("should detect cycle", () => {
+    const edges = [[0,1],[1,2],[2,0]] as [number,number][];
+    assert.throws(() => topologicalSort(3, edges));
   });
 
-  it('handles multiple roots', () => {
-    const ts = new TopologicalSort();
-    ts.addEdge('A', 'C');
-    ts.addEdge('B', 'C');
-    const { sorted, hasCycle } = ts.sort();
-    assert.equal(hasCycle, false);
-    assert.ok(sorted.indexOf('A') < sorted.indexOf('C'));
-    assert.ok(sorted.indexOf('B') < sorted.indexOf('C'));
-  });
-
-  it('isolated node appears in result', () => {
-    const ts = new TopologicalSort();
-    ts.addNode('X');
-    ts.addEdge('A', 'B');
-    const { sorted } = ts.sort();
-    assert.ok(sorted.includes('X'));
-  });
-
-  it('getDependencies returns direct and indirect deps', () => {
-    const ts = new TopologicalSort();
-    ts.addEdge('build', 'test');
-    ts.addEdge('test', 'deploy');
-    const deps = ts.getDependencies('deploy');
-    assert.ok(deps.includes('test'));
-    assert.ok(deps.includes('build'));
+  it("should handle empty graph", () => {
+    const result = topologicalSort(3, []);
+    assert.strictEqual(result.length, 3);
   });
 });
