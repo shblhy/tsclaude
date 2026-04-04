@@ -1,65 +1,39 @@
-import { TokenBucket } from './token_bucket';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { TokenBucket } from './token_bucket.ts';
 
-async function test(name: string, fn: () => void | Promise<void>) {
-  try {
-    await fn();
-    console.log(`✓ ${name}`);
-  } catch (e: any) {
-    console.error(`✗ ${name}: ${e.message}`);
-    process.exit(1);
-  }
-}
-
-function assert(condition: boolean, msg: string) {
-  if (!condition) throw new Error(msg);
-}
-
-async function main() {
-  await test('should start with full capacity', () => {
-    const bucket = new TokenBucket({ capacity: 10, refillRate: 1 });
-    assert(bucket.getAvailable() === 10, 'Should have 10 tokens');
+describe('TokenBucket', () => {
+  it('allows consumption when tokens available', () => {
+    const bucket = new TokenBucket({ capacity: 10, refillRate: 1, refillIntervalMs: 1000 });
+    assert.equal(bucket.consume(5), true);
+    assert.equal(bucket.available(), 5);
   });
 
-  await test('should consume tokens', () => {
-    const bucket = new TokenBucket({ capacity: 10, refillRate: 1 });
-    const ok = bucket.tryConsume(3);
-    assert(ok, 'Should consume successfully');
-    assert(bucket.getAvailable() === 7, 'Should have 7 tokens left');
+  it('rejects consumption exceeding available tokens', () => {
+    const bucket = new TokenBucket({ capacity: 3, refillRate: 1, refillIntervalMs: 1000 });
+    assert.equal(bucket.consume(5), false);
+    assert.equal(bucket.available(), 3);
   });
 
-  await test('should reject when insufficient tokens', () => {
-    const bucket = new TokenBucket({ capacity: 5, refillRate: 1 });
-    bucket.tryConsume(5);
-    const ok = bucket.tryConsume(1);
-    assert(!ok, 'Should reject when empty');
+  it('refills tokens after interval', async () => {
+    const bucket = new TokenBucket({ capacity: 5, refillRate: 2, refillIntervalMs: 50 });
+    bucket.consume(5);
+    assert.equal(bucket.available(), 0);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.ok(bucket.available() >= 2);
   });
 
-  await test('should refill tokens over time', async () => {
-    const bucket = new TokenBucket({ capacity: 10, refillRate: 10 });
-    bucket.tryConsume(10);
-    assert(bucket.getAvailable() === 0, 'Should be empty');
-
-    await new Promise(r => setTimeout(r, 150));
-    assert(bucket.getAvailable() > 0, 'Should have refilled');
+  it('does not exceed capacity on refill', async () => {
+    const bucket = new TokenBucket({ capacity: 5, refillRate: 10, refillIntervalMs: 50 });
+    bucket.consume(1);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(bucket.available(), 5);
   });
 
-  await test('should not exceed capacity', async () => {
-    const bucket = new TokenBucket({ capacity: 5, refillRate: 10 });
-    await new Promise(r => setTimeout(r, 200));
-    assert(bucket.getAvailable() <= 5, 'Should not exceed capacity');
+  it('consume(1) is default single token', () => {
+    const bucket = new TokenBucket({ capacity: 2, refillRate: 1, refillIntervalMs: 1000 });
+    assert.equal(bucket.consume(), true);
+    assert.equal(bucket.consume(), true);
+    assert.equal(bucket.consume(), false);
   });
-
-  await test('should wait for tokens with consume', async () => {
-    const bucket = new TokenBucket({ capacity: 2, refillRate: 10 });
-    bucket.tryConsume(2);
-
-    const start = Date.now();
-    await bucket.consume(1);
-    const elapsed = Date.now() - start;
-    assert(elapsed >= 50, 'Should have waited for refill');
-  });
-
-  console.log('✅ All tests passed');
-}
-
-main();
+});
