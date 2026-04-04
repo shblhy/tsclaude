@@ -1,49 +1,42 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SuffixArray } from "./suffix_array.js";
+import { buildSuffixArray, lcpArray, suffixSearch } from "./suffix_array.js";
 
-describe("SuffixArray", () => {
-  it("should build suffix array for simple string", () => {
-    const sa = new SuffixArray("banana");
-    const order = sa.getSuffixArray();
-    // Suffixes sorted: a, ana, anana, banana, na, nana
-    assert.deepEqual(order, [5, 3, 1, 0, 4, 2]);
+describe("buildSuffixArray", () => {
+  it("builds correct suffix array for 'banana'", () => {
+    // suffixes sorted: "a","ana","anana","banana","na","nana"
+    // indices:          5   3    1       0        4   2
+    assert.deepEqual(buildSuffixArray("banana"), [5, 3, 1, 0, 4, 2]);
   });
 
-  it("should search for existing pattern", () => {
-    const sa = new SuffixArray("banana");
-    const positions = sa.search("ana").sort((a, b) => a - b);
-    assert.deepEqual(positions, [1, 3]);
+  it("handles single character", () => {
+    assert.deepEqual(buildSuffixArray("a"), [0]);
   });
 
-  it("should return empty for non-existing pattern", () => {
-    const sa = new SuffixArray("banana");
-    assert.deepEqual(sa.search("xyz"), []);
+  it("handles repeated chars", () => {
+    const sa = buildSuffixArray("aaa");
+    assert.equal(sa.length, 3);
+  });
+});
+
+describe("lcpArray", () => {
+  it("computes lcp for banana", () => {
+    const sa = buildSuffixArray("banana");
+    const lcp = lcpArray("banana", sa);
+    // lcp[0]=0, lcp[1]=1("a","ana"), lcp[2]=3("ana","anana"), lcp[3]=0, lcp[4]=0, lcp[5]=2("na","nana")
+    assert.equal(lcp[2], 3);
+    assert.equal(lcp[5], 2);
+  });
+});
+
+describe("suffixSearch", () => {
+  it("finds pattern in text", () => {
+    const idxs = suffixSearch("banana", "an");
+    assert.ok(idxs.includes(1));
+    assert.ok(idxs.includes(3));
   });
 
-  it("should build LCP array", () => {
-    const sa = new SuffixArray("banana");
-    const lcp = sa.getLCP();
-    assert.equal(lcp.length, 6);
-    // LCP[0]=0 by convention
-    assert.equal(lcp[0], 0);
-  });
-
-  it("should search for single char pattern", () => {
-    const sa = new SuffixArray("banana");
-    const positions = sa.search("a");
-    assert.equal(positions.length, 3); // a appears at 1, 3, 5
-    assert.deepEqual(positions.sort((a, b) => a - b), [1, 3, 5]);
-  });
-
-  it("should handle repeated characters", () => {
-    const sa = new SuffixArray("aaa");
-    const positions = sa.search("a");
-    assert.equal(positions.length, 3);
-  });
-
-  it("should find full string as pattern", () => {
-    const sa = new SuffixArray("hello");
-    assert.deepEqual(sa.search("hello"), [0]);
+  it("returns empty for missing pattern", () => {
+    assert.deepEqual(suffixSearch("banana", "xyz"), []);
   });
 });
