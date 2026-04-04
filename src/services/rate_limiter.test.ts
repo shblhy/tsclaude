@@ -1,43 +1,44 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { RateLimiter } from './rate_limiter.ts';
+import { TokenBucketRateLimiter } from './rate_limiter.ts';
 
-describe('RateLimiter', () => {
-  it('allows requests within limit', () => {
-    const limiter = new RateLimiter({ maxRequests: 3, windowMs: 1000 });
-    assert.equal(limiter.tryAcquire(), true);
-    assert.equal(limiter.tryAcquire(), true);
-    assert.equal(limiter.tryAcquire(), true);
+describe('TokenBucketRateLimiter', () => {
+  it('should allow requests within capacity', () => {
+    const limiter = new TokenBucketRateLimiter(10, 1);
+    assert.equal(limiter.tryConsume(5), true);
+    assert.equal(limiter.tryConsume(5), true);
   });
 
-  it('blocks requests exceeding limit', () => {
-    const limiter = new RateLimiter({ maxRequests: 2, windowMs: 1000 });
-    limiter.tryAcquire();
-    limiter.tryAcquire();
-    assert.equal(limiter.tryAcquire(), false);
+  it('should reject requests exceeding available tokens', () => {
+    const limiter = new TokenBucketRateLimiter(5, 1);
+    assert.equal(limiter.tryConsume(5), true);
+    assert.equal(limiter.tryConsume(1), false);
   });
 
-  it('reports remaining requests correctly', () => {
-    const limiter = new RateLimiter({ maxRequests: 5, windowMs: 1000 });
-    assert.equal(limiter.remaining(), 5);
-    limiter.tryAcquire();
-    limiter.tryAcquire();
-    assert.equal(limiter.remaining(), 3);
+  it('should report available tokens', () => {
+    const limiter = new TokenBucketRateLimiter(10, 1);
+    limiter.tryConsume(4);
+    assert.equal(limiter.availableTokens(), 6);
   });
 
-  it('resets after window expires', async () => {
-    const limiter = new RateLimiter({ maxRequests: 1, windowMs: 50 });
-    assert.equal(limiter.tryAcquire(), true);
-    assert.equal(limiter.tryAcquire(), false);
-    await new Promise((r) => setTimeout(r, 60));
-    assert.equal(limiter.tryAcquire(), true);
+  it('should refill tokens over time', () => {
+    const limiter = new TokenBucketRateLimiter(10, 10, 0);
+    limiter.tryConsume(10);
+    assert.equal(limiter.availableTokens(), 0);
+    limiter.refill(1000);
+    assert.equal(limiter.availableTokens(), 10);
   });
 
-  it('reset() manually resets the window', () => {
-    const limiter = new RateLimiter({ maxRequests: 1, windowMs: 10000 });
-    limiter.tryAcquire();
-    assert.equal(limiter.tryAcquire(), false);
+  it('should not exceed capacity when refilling', () => {
+    const limiter = new TokenBucketRateLimiter(10, 10, 0);
+    limiter.refill(2000);
+    assert.equal(limiter.availableTokens(), 10);
+  });
+
+  it('should reset to full capacity', () => {
+    const limiter = new TokenBucketRateLimiter(5, 1);
+    limiter.tryConsume(5);
     limiter.reset();
-    assert.equal(limiter.tryAcquire(), true);
+    assert.equal(limiter.availableTokens(), 5);
   });
 });

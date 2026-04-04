@@ -1,42 +1,52 @@
 /**
- * RateLimiter - 速率限制器
+ * TokenBucketRateLimiter - 令牌桶速率限制器
  *
- * 基于滑动时间窗口的请求速率限制，支持 tryAcquire 和剩余次数查询。
+ * 基于令牌桶算法，支持突发流量和平稳速率控制。
  */
+export class TokenBucketRateLimiter {
+  private tokens: number;
+  private lastRefill: number;
+  private capacity: number;
+  private refillRate: number; // tokens per second
 
-export interface RateLimiterOptions {
-  maxRequests: number;
-  windowMs: number;
-}
-
-export class RateLimiter {
-  private count = 0;
-  private windowStart = Date.now();
-
-  constructor(private readonly options: RateLimiterOptions) {}
-
-  tryAcquire(): boolean {
-    this.evictIfExpired();
-    if (this.count >= this.options.maxRequests) return false;
-    this.count++;
-    return true;
+  constructor(capacity: number, refillRate: number, initialTokens?: number) {
+    this.capacity = capacity;
+    this.refillRate = refillRate;
+    this.tokens = initialTokens !== undefined ? initialTokens : capacity;
+    this.lastRefill = Date.now();
   }
 
-  remaining(): number {
-    this.evictIfExpired();
-    return Math.max(0, this.options.maxRequests - this.count);
+  tryConsume(amount = 1): boolean {
+    this.autoRefill();
+    if (this.tokens >= amount) {
+      this.tokens -= amount;
+      return true;
+    }
+    return false;
+  }
+
+  availableTokens(): number {
+    this.autoRefill();
+    return this.tokens;
+  }
+
+  refill(elapsedMs: number): void {
+    const added = (elapsedMs / 1000) * this.refillRate;
+    this.tokens = Math.min(this.capacity, this.tokens + added);
   }
 
   reset(): void {
-    this.count = 0;
-    this.windowStart = Date.now();
+    this.tokens = this.capacity;
+    this.lastRefill = Date.now();
   }
 
-  private evictIfExpired(): void {
+  private autoRefill(): void {
     const now = Date.now();
-    if (now - this.windowStart >= this.options.windowMs) {
-      this.count = 0;
-      this.windowStart = now;
+    const elapsed = now - this.lastRefill;
+    if (elapsed > 0) {
+      const added = (elapsed / 1000) * this.refillRate;
+      this.tokens = Math.min(this.capacity, this.tokens + added);
+      this.lastRefill = now;
     }
   }
 }
