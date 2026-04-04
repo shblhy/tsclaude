@@ -1,29 +1,39 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildHuffmanTree, getCodes } from "./huffman_coding.ts";
+import { buildHuffmanTree, encodeText, decodeText } from "./huffman_coding.js";
 
-describe("huffmanCoding", () => {
-  it("should build tree from frequencies", () => {
-    const freq = new Map([["a", 5], ["b", 3], ["c", 2]]);
-    const tree = buildHuffmanTree(freq);
-    assert.ok(tree !== null);
+describe("buildHuffmanTree", () => {
+  it("returns codes for all characters", () => {
+    const codes = buildHuffmanTree("aabbc");
+    assert.ok("a" in codes);
+    assert.ok("b" in codes);
+    assert.ok("c" in codes);
   });
 
-  it("should generate valid codes", () => {
-    const freq = new Map([["a", 5], ["b", 3], ["c", 2]]);
-    const tree = buildHuffmanTree(freq);
-    const codes = getCodes(tree!);
-    assert.ok(codes.has("a"));
-    assert.ok(codes.has("b"));
-    assert.ok(codes.has("c"));
-    // a should have shorter code than c (higher frequency)
-    assert.ok(codes.get("a")!.length <= codes.get("c")!.length);
+  it("frequent chars have shorter codes", () => {
+    const codes = buildHuffmanTree("aaaabbc");
+    assert.ok(codes["a"].length <= codes["c"].length);
   });
 
-  it("should handle single symbol", () => {
-    const freq = new Map([["x", 10]]);
-    const tree = buildHuffmanTree(freq);
-    const codes = getCodes(tree!);
-    assert.strictEqual(codes.get("x"), "0");
+  it("single char gets code '0'", () => {
+    const codes = buildHuffmanTree("aaaa");
+    assert.equal(codes["a"], "0");
+  });
+});
+
+describe("encodeText / decodeText", () => {
+  it("roundtrip for simple string", () => {
+    const text = "abracadabra";
+    const codes = buildHuffmanTree(text);
+    const encoded = encodeText(text, codes);
+    assert.equal(typeof encoded, "string");
+    assert.ok(encoded.length > 0);
+    assert.equal(decodeText(encoded, codes), text);
+  });
+
+  it("roundtrip for uniform string", () => {
+    const text = "aaaa";
+    const codes = buildHuffmanTree(text);
+    assert.equal(decodeText(encodeText(text, codes), codes), text);
   });
 });
