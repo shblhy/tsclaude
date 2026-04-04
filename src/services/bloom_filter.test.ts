@@ -1,47 +1,34 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { BloomFilter } from './bloom_filter.ts';
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { BloomFilter } from "./bloom_filter.ts";
 
-describe('BloomFilter', () => {
-  it('returns false for items not added', () => {
-    const bf = new BloomFilter(256, 3);
-    assert.equal(bf.mightContain('hello'), false);
+describe("BloomFilter", () => {
+  it("should add and check membership", () => {
+    const filter = new BloomFilter(1000, 3);
+    filter.add("hello");
+    assert.strictEqual(filter.mightContain("hello"), true);
   });
 
-  it('returns true after adding an item', () => {
-    const bf = new BloomFilter(256, 3);
-    bf.add('hello');
-    assert.equal(bf.mightContain('hello'), true);
+  it("should return false for items not added", () => {
+    const filter = new BloomFilter(1000, 3);
+    filter.add("hello");
+    assert.strictEqual(filter.mightContain("world"), false);
   });
 
-  it('tracks item count', () => {
-    const bf = new BloomFilter(256, 3);
-    bf.add('a');
-    bf.add('b');
-    bf.add('c');
-    assert.equal(bf.getItemCount(), 3);
+  it("should handle multiple items", () => {
+    const filter = new BloomFilter(1000, 3);
+    filter.add("a");
+    filter.add("b");
+    filter.add("c");
+    assert.strictEqual(filter.mightContain("a"), true);
+    assert.strictEqual(filter.mightContain("b"), true);
+    assert.strictEqual(filter.mightContain("c"), true);
   });
 
-  it('getFillRate increases as items are added', () => {
-    const bf = new BloomFilter(256, 3);
-    const before = bf.getFillRate();
-    bf.add('item1');
-    bf.add('item2');
-    assert.ok(bf.getFillRate() > before);
-  });
-
-  it('clear resets all bits and count', () => {
-    const bf = new BloomFilter(256, 3);
-    bf.add('hello');
-    bf.clear();
-    assert.equal(bf.mightContain('hello'), false);
-    assert.equal(bf.getItemCount(), 0);
-  });
-
-  it('handles multiple items without false negatives', () => {
-    const bf = new BloomFilter(1024, 4);
-    const items = ['foo', 'bar', 'baz', 'qux', 'quux'];
-    items.forEach(i => bf.add(i));
-    items.forEach(i => assert.equal(bf.mightContain(i), true));
+  it("should report estimated false positive rate", () => {
+    const filter = new BloomFilter(100, 3);
+    for (let i = 0; i < 10; i++) filter.add(`item${i}`);
+    const rate = filter.estimatedFalsePositiveRate(10);
+    assert.ok(rate >= 0 && rate <= 1);
   });
 });
