@@ -1,39 +1,40 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { SegmentBeats } from './segment_beats.js';
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { SegmentBeats } from "./segment_beats.js";
 
-describe('SegmentBeats', () => {
-  it('range chmin and range sum query', () => {
-    const arr = [5, 3, 7, 2, 8];
-    const st = new SegmentBeats(arr);
-    // Apply chmin(4) on range [0,4]: each element becomes min(elem, 4)
-    st.rangeChmin(0, 4, 4);
-    // arr becomes [4,3,4,2,4], sum = 17
-    assert.equal(st.querySum(0, 4), 17);
+describe("SegmentBeats", () => {
+  it("should query max in range", () => {
+    const sb = new SegmentBeats([1, 5, 3, 7, 2]);
+    assert.equal(sb.queryMax(0, 4), 7);
+    assert.equal(sb.queryMax(0, 2), 5);
+    assert.equal(sb.queryMax(2, 4), 7);
   });
 
-  it('range sum query without modification', () => {
-    const arr = [1, 2, 3, 4, 5];
-    const st = new SegmentBeats(arr);
-    assert.equal(st.querySum(0, 4), 15);
-    assert.equal(st.querySum(1, 3), 9);
+  it("should query sum in range", () => {
+    const sb = new SegmentBeats([1, 2, 3, 4, 5]);
+    assert.equal(sb.querySum(0, 4), 15);
+    assert.equal(sb.querySum(1, 3), 9);
   });
 
-  it('range max query', () => {
-    const arr = [3, 1, 4, 1, 5, 9, 2, 6];
-    const st = new SegmentBeats(arr);
-    assert.equal(st.queryMax(0, 7), 9);
-    assert.equal(st.queryMax(0, 3), 4);
+  it("should chmin update (set values greater than v to v)", () => {
+    const sb = new SegmentBeats([3, 5, 2, 8, 4]);
+    sb.chmin(0, 4, 4);
+    assert.equal(sb.queryMax(0, 4), 4);
+    assert.equal(sb.querySum(0, 4), 17);
   });
 
-  it('multiple chmin operations', () => {
-    const arr = [10, 8, 6, 4, 2];
-    const st = new SegmentBeats(arr);
-    st.rangeChmin(0, 4, 7);
-    // [7,7,6,4,2]
-    assert.equal(st.querySum(0, 4), 26);
-    st.rangeChmin(0, 2, 5);
-    // [5,5,5,4,2]
-    assert.equal(st.querySum(0, 4), 21);
+  it("should handle single element", () => {
+    const sb = new SegmentBeats([42]);
+    assert.equal(sb.queryMax(0, 0), 42);
+    assert.equal(sb.querySum(0, 0), 42);
+    sb.chmin(0, 0, 10);
+    assert.equal(sb.queryMax(0, 0), 10);
+  });
+
+  it("should handle chmin with no effect", () => {
+    const sb = new SegmentBeats([1, 2, 3]);
+    sb.chmin(0, 2, 10);
+    assert.equal(sb.querySum(0, 2), 6);
+    assert.equal(sb.queryMax(0, 2), 3);
   });
 });

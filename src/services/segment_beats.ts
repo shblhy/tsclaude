@@ -1,14 +1,11 @@
-/**
- * SegmentBeats - 吉司机线段树（Segment Tree Beats）
- * - 支持区间 chmin（将所有元素变为 min(elem, v)）
- * - 支持区间求和、区间最大值查询
- */
+// Segment Beats (Ji Driver Segmentation) - supports chmin and range sum/max queries
+const INF = Number.MAX_SAFE_INTEGER;
 
 interface Node {
+  max1: number;
+  max2: number;
+  maxCnt: number;
   sum: number;
-  max1: number; // first maximum
-  max2: number; // second maximum (strict)
-  cntMax: number; // count of max1
 }
 
 export class SegmentBeats {
@@ -18,19 +15,22 @@ export class SegmentBeats {
   constructor(arr: number[]) {
     this.n = arr.length;
     this.tree = Array.from({ length: 4 * this.n }, () => ({
-      sum: 0, max1: -Infinity, max2: -Infinity, cntMax: 0
+      max1: -INF,
+      max2: -INF,
+      maxCnt: 0,
+      sum: 0,
     }));
     this.build(arr, 1, 0, this.n - 1);
   }
 
-  private build(arr: number[], node: number, l: number, r: number): void {
-    if (l === r) {
-      this.tree[node] = { sum: arr[l], max1: arr[l], max2: -Infinity, cntMax: 1 };
+  private build(arr: number[], node: number, lo: number, hi: number): void {
+    if (lo === hi) {
+      this.tree[node] = { max1: arr[lo], max2: -INF, maxCnt: 1, sum: arr[lo] };
       return;
     }
-    const mid = (l + r) >> 1;
-    this.build(arr, 2 * node, l, mid);
-    this.build(arr, 2 * node + 1, mid + 1, r);
+    const mid = (lo + hi) >> 1;
+    this.build(arr, 2 * node, lo, mid);
+    this.build(arr, 2 * node + 1, mid + 1, hi);
     this.pushUp(node);
   }
 
@@ -38,77 +38,77 @@ export class SegmentBeats {
     const l = this.tree[2 * node];
     const r = this.tree[2 * node + 1];
     this.tree[node].sum = l.sum + r.sum;
-
-    if (l.max1 === r.max1) {
+    if (l.max1 > r.max1) {
       this.tree[node].max1 = l.max1;
-      this.tree[node].cntMax = l.cntMax + r.cntMax;
-      this.tree[node].max2 = Math.max(l.max2, r.max2);
-    } else if (l.max1 > r.max1) {
-      this.tree[node].max1 = l.max1;
-      this.tree[node].cntMax = l.cntMax;
+      this.tree[node].maxCnt = l.maxCnt;
       this.tree[node].max2 = Math.max(l.max2, r.max1);
-    } else {
+    } else if (l.max1 < r.max1) {
       this.tree[node].max1 = r.max1;
-      this.tree[node].cntMax = r.cntMax;
+      this.tree[node].maxCnt = r.maxCnt;
       this.tree[node].max2 = Math.max(l.max1, r.max2);
+    } else {
+      this.tree[node].max1 = l.max1;
+      this.tree[node].maxCnt = l.maxCnt + r.maxCnt;
+      this.tree[node].max2 = Math.max(l.max2, r.max2);
     }
+  }
+
+  private applyChmin(node: number, val: number): void {
+    if (val >= this.tree[node].max1) return;
+    this.tree[node].sum -= (this.tree[node].max1 - val) * this.tree[node].maxCnt;
+    this.tree[node].max1 = val;
   }
 
   private pushDown(node: number): void {
-    const t = this.tree[node];
-    if (t.max1 < this.tree[2 * node].max1) {
-      this.applyChmin(2 * node, t.max1);
-    }
-    if (t.max1 < this.tree[2 * node + 1].max1) {
-      this.applyChmin(2 * node + 1, t.max1);
-    }
+    this.applyChmin(2 * node, this.tree[node].max1);
+    this.applyChmin(2 * node + 1, this.tree[node].max1);
   }
 
-  private applyChmin(node: number, v: number): void {
-    const t = this.tree[node];
-    if (v >= t.max1) return;
-    t.sum -= (t.max1 - v) * t.cntMax;
-    t.max1 = v;
-  }
-
-  rangeChmin(ql: number, qr: number, v: number): void {
-    this.updateChmin(1, 0, this.n - 1, ql, qr, v);
-  }
-
-  private updateChmin(node: number, l: number, r: number, ql: number, qr: number, v: number): void {
-    if (ql > r || qr < l || v >= this.tree[node].max1) return;
-    if (ql <= l && r <= qr && v > this.tree[node].max2) {
-      this.applyChmin(node, v);
+  private updateRange(node: number, lo: number, hi: number, l: number, r: number, val: number): void {
+    if (l > hi || r < lo || val >= this.tree[node].max1) return;
+    if (l <= lo && hi <= r && val > this.tree[node].max2) {
+      this.applyChmin(node, val);
       return;
     }
     this.pushDown(node);
-    const mid = (l + r) >> 1;
-    this.updateChmin(2 * node, l, mid, ql, qr, v);
-    this.updateChmin(2 * node + 1, mid + 1, r, ql, qr, v);
+    const mid = (lo + hi) >> 1;
+    this.updateRange(2 * node, lo, mid, l, r, val);
+    this.updateRange(2 * node + 1, mid + 1, hi, l, r, val);
     this.pushUp(node);
   }
 
-  querySum(ql: number, qr: number): number {
-    return this.queryS(1, 0, this.n - 1, ql, qr);
-  }
-
-  private queryS(node: number, l: number, r: number, ql: number, qr: number): number {
-    if (ql > r || qr < l) return 0;
-    if (ql <= l && r <= qr) return this.tree[node].sum;
+  private getSumRange(node: number, lo: number, hi: number, l: number, r: number): number {
+    if (l > hi || r < lo) return 0;
+    if (l <= lo && hi <= r) return this.tree[node].sum;
     this.pushDown(node);
-    const mid = (l + r) >> 1;
-    return this.queryS(2 * node, l, mid, ql, qr) + this.queryS(2 * node + 1, mid + 1, r, ql, qr);
+    const mid = (lo + hi) >> 1;
+    return (
+      this.getSumRange(2 * node, lo, mid, l, r) +
+      this.getSumRange(2 * node + 1, mid + 1, hi, l, r)
+    );
   }
 
-  queryMax(ql: number, qr: number): number {
-    return this.queryM(1, 0, this.n - 1, ql, qr);
-  }
-
-  private queryM(node: number, l: number, r: number, ql: number, qr: number): number {
-    if (ql > r || qr < l) return -Infinity;
-    if (ql <= l && r <= qr) return this.tree[node].max1;
+  private getMaxRange(node: number, lo: number, hi: number, l: number, r: number): number {
+    if (l > hi || r < lo) return -INF;
+    if (l <= lo && hi <= r) return this.tree[node].max1;
     this.pushDown(node);
-    const mid = (l + r) >> 1;
-    return Math.max(this.queryM(2 * node, l, mid, ql, qr), this.queryM(2 * node + 1, mid + 1, r, ql, qr));
+    const mid = (lo + hi) >> 1;
+    return Math.max(
+      this.getMaxRange(2 * node, lo, mid, l, r),
+      this.getMaxRange(2 * node + 1, mid + 1, hi, l, r)
+    );
+  }
+
+  // Set all elements in [l, r] to min(element, val)
+  chmin(l: number, r: number, val: number): void {
+    this.updateRange(1, 0, this.n - 1, l, r, val);
+  }
+
+  querySum(l: number, r: number): number {
+    return this.getSumRange(1, 0, this.n - 1, l, r);
+  }
+
+  queryMax(l: number, r: number): number {
+    return this.getMaxRange(1, 0, this.n - 1, l, r);
   }
 }
