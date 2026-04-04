@@ -1,64 +1,46 @@
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
-import { AsyncSemaphore } from "./async_semaphore.js";
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { AsyncSemaphore } from './async_semaphore.ts';
 
-describe("AsyncSemaphore", () => {
-  it("should allow up to concurrency tasks simultaneously", async () => {
+describe('AsyncSemaphore', () => {
+  it('allows concurrent access up to limit', async () => {
     const sem = new AsyncSemaphore(2);
-    let running = 0;
-    let maxRunning = 0;
-
-    const task = async () => {
-      await sem.acquire();
-      running++;
-      maxRunning = Math.max(maxRunning, running);
-      await new Promise(r => setTimeout(r, 10));
-      running--;
-      sem.release();
-    };
-
-    await Promise.all([task(), task(), task(), task()]);
-    assert.ok(maxRunning <= 2);
+    const release1 = await sem.acquire();
+    const release2 = await sem.acquire();
+    assert.equal(sem.available(), 0);
+    release1();
+    assert.equal(sem.available(), 1);
+    release2();
   });
 
-  it("should queue tasks when at capacity", async () => {
+  it('queues requests beyond limit', async () => {
     const sem = new AsyncSemaphore(1);
     const order: number[] = [];
-
-    const task = async (id: number) => {
-      await sem.acquire();
-      order.push(id);
-      await new Promise(r => setTimeout(r, 5));
-      sem.release();
-    };
-
-    await Promise.all([task(1), task(2), task(3)]);
-    assert.equal(order.length, 3);
+    const r1 = await sem.acquire();
+    const p2 = sem.acquire().then(r => { order.push(2); return r; });
+    order.push(1);
+    r1();
+    const r2 = await p2;
+    r2();
+    assert.deepEqual(order, [1, 2]);
   });
 
-  it("should track available permits", async () => {
+  it('available returns remaining permits', () => {
     const sem = new AsyncSemaphore(3);
     assert.equal(sem.available(), 3);
-    await sem.acquire();
-    assert.equal(sem.available(), 2);
-    sem.release();
-    assert.equal(sem.available(), 3);
   });
 
-  it("should work with tryAcquire", () => {
+  it('runExclusive releases after fn completes', async () => {
     const sem = new AsyncSemaphore(1);
-    assert.equal(sem.tryAcquire(), true);
-    assert.equal(sem.tryAcquire(), false);
-    sem.release();
-    assert.equal(sem.tryAcquire(), true);
+    let result = 0;
+    await sem.runExclusive(async () => { result = 42; });
+    assert.equal(result, 42);
+    assert.equal(sem.available(), 1);
   });
 
-  it("should handle runWith helper", async () => {
-    const sem = new AsyncSemaphore(2);
-    let count = 0;
-    await Promise.all(
-      Array.from({ length: 5 }, () => sem.runWith(async () => { count++; }))
-    );
-    assert.equal(count, 5);
+  it('runExclusive releases even on error', async () => {
+    const sem = new AsyncSemaphore(1);
+    await assert.rejects(() => sem.runExclusive(async () => { throw new Error('boom'); }));
+    assert.equal(sem.available(), 1);
   });
 });

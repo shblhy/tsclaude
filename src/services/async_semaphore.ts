@@ -1,68 +1,52 @@
 /**
  * AsyncSemaphore - 异步信号量
  *
- * 控制并发访问数量，支持：
- * - acquire（等待获取许可）
- * - tryAcquire（非阻塞尝试）
- * - release（释放许可）
- * - runWith（自动 acquire/release 包装器）
+ * 控制并发数量的异步工具，支持 acquire/release 和 runExclusive 接口。
  */
-
-type Resolver = () => void;
 
 export class AsyncSemaphore {
   private permits: number;
-  private readonly maxPermits: number;
-  private queue: Resolver[] = [];
+  private waitQueue: Array<() => void> = [];
 
-  constructor(maxPermits: number) {
-    if (maxPermits <= 0) throw new Error("maxPermits must be positive");
-    this.maxPermits = maxPermits;
+  constructor(private readonly maxPermits: number) {
     this.permits = maxPermits;
   }
 
-  /** 异步等待获取一个许可 */
-  acquire(): Promise<void> {
+  /** 获取一个许可，返回 release 函数 */
+  async acquire(): Promise<() => void> {
     if (this.permits > 0) {
       this.permits--;
-      return Promise.resolve();
+      return () => this.release();
     }
-    return new Promise<void>(resolve => {
-      this.queue.push(resolve);
+    return new Promise<() => void>(resolve => {
+      this.waitQueue.push(() => {
+        this.permits--;
+        resolve(() => this.release());
+      });
     });
   }
 
-  /** 非阻塞尝试获取许可，成功返回 true */
-  tryAcquire(): boolean {
-    if (this.permits > 0) {
-      this.permits--;
-      return true;
-    }
-    return false;
-  }
-
-  /** 释放一个许可 */
-  release(): void {
-    if (this.queue.length > 0) {
-      const next = this.queue.shift()!;
-      next();
-    } else {
-      this.permits = Math.min(this.permits + 1, this.maxPermits);
+  /** 在信号量保护下运行函数，自动释放 */
+  async runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const release = await this.acquire();
+    try {
+      return await fn();
+    } finally {
+      release();
     }
   }
 
-  /** 当前可用许可数 */
+  /** 返回当前可用许可数 */
   available(): number {
     return this.permits;
   }
 
-  /** 自动获取和释放许可，执行 fn */
-  async runWith<T>(fn: () => Promise<T>): Promise<T> {
-    await this.acquire();
-    try {
-      return await fn();
-    } finally {
-      this.release();
+  private release(): void {
+    if (this.waitQueue.length > 0) {
+      const next = this.waitQueue.shift()!;
+      next();
+    } else {
+      this.permits++;
     }
   }
 }
