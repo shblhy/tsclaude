@@ -42,12 +42,13 @@ export class OfflineLCA {
   // Solve all queries at once using Tarjan's offline algorithm
   solve(queries: Array<[number, number]>, root = 0): number[] {
     const qAdj: Array<Array<[number, number]>> = Array.from({ length: this.n }, () => []);
+    const result = new Array<number>(queries.length).fill(-1);
     for (let i = 0; i < queries.length; i++) {
       const [u, v] = queries[i];
+      if (u === v) { result[i] = u; continue; }
       qAdj[u].push([v, i]);
       qAdj[v].push([u, i]);
     }
-    const result = new Array<number>(queries.length).fill(-1);
     this.dfs(root, -1, qAdj, result);
     return result;
   }
