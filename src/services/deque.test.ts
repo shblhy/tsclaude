@@ -3,58 +3,48 @@ import assert from 'node:assert/strict';
 import { Deque } from './deque.ts';
 
 describe('Deque', () => {
-  it('starts empty', () => {
-    const d = new Deque<number>();
-    assert.equal(d.isEmpty(), true);
-    assert.equal(d.size, 0);
+  it('pushFront and pushBack add to correct ends', () => {
+    const dq = new Deque<number>();
+    dq.pushBack(1);
+    dq.pushBack(2);
+    dq.pushFront(0);
+    assert.deepEqual(dq.toArray(), [0, 1, 2]);
   });
 
-  it('pushBack and popFront (FIFO)', () => {
-    const d = new Deque<number>();
-    d.pushBack(1); d.pushBack(2); d.pushBack(3);
-    assert.equal(d.popFront(), 1);
-    assert.equal(d.popFront(), 2);
+  it('popFront removes from front', () => {
+    const dq = new Deque<string>();
+    dq.pushBack('a');
+    dq.pushBack('b');
+    assert.equal(dq.popFront(), 'a');
+    assert.deepEqual(dq.toArray(), ['b']);
   });
 
-  it('pushFront and popFront (LIFO from front)', () => {
-    const d = new Deque<number>();
-    d.pushFront(1); d.pushFront(2); d.pushFront(3);
-    assert.equal(d.popFront(), 3);
-  });
-
-  it('popBack removes from rear', () => {
-    const d = new Deque<number>();
-    d.pushBack(1); d.pushBack(2); d.pushBack(3);
-    assert.equal(d.popBack(), 3);
-    assert.equal(d.size, 2);
+  it('popBack removes from back', () => {
+    const dq = new Deque<number>();
+    dq.pushBack(10);
+    dq.pushBack(20);
+    assert.equal(dq.popBack(), 20);
+    assert.equal(dq.size(), 1);
   });
 
   it('peekFront and peekBack do not remove', () => {
-    const d = new Deque<number>();
-    d.pushBack(10); d.pushBack(20);
-    assert.equal(d.peekFront(), 10);
-    assert.equal(d.peekBack(), 20);
-    assert.equal(d.size, 2);
+    const dq = new Deque<number>();
+    dq.pushBack(1);
+    dq.pushBack(2);
+    assert.equal(dq.peekFront(), 1);
+    assert.equal(dq.peekBack(), 2);
+    assert.equal(dq.size(), 2);
   });
 
-  it('at returns correct elements', () => {
-    const d = new Deque<string>();
-    d.pushBack('a'); d.pushBack('b'); d.pushBack('c');
-    assert.equal(d.at(0), 'a');
-    assert.equal(d.at(2), 'c');
-    assert.equal(d.at(-1), 'c');
+  it('popFront on empty returns undefined', () => {
+    const dq = new Deque<number>();
+    assert.equal(dq.popFront(), undefined);
   });
 
-  it('clear empties deque', () => {
-    const d = new Deque<number>();
-    d.pushBack(1); d.pushBack(2);
-    d.clear();
-    assert.equal(d.isEmpty(), true);
-  });
-
-  it('toArray preserves order', () => {
-    const d = new Deque<number>();
-    d.pushBack(1); d.pushBack(2); d.pushBack(3);
-    assert.deepEqual(d.toArray(), [1, 2, 3]);
+  it('isEmpty works correctly', () => {
+    const dq = new Deque<string>();
+    assert.equal(dq.isEmpty(), true);
+    dq.pushFront('x');
+    assert.equal(dq.isEmpty(), false);
   });
 });

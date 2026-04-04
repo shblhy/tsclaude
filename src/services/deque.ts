@@ -1,66 +1,79 @@
 /**
- * Deque - 双端队列（Double-Ended Queue）
+ * Deque - 双端队列
  *
- * 支持两端高效插入/删除的队列结构。
- * 结合了栈和队列的特性，适用于滑动窗口、浏览器历史等场景。
+ * 支持从头部和尾部进行 O(1) 插入和删除操作。
  */
 
+interface Node<T> {
+  value: T;
+  prev: Node<T> | null;
+  next: Node<T> | null;
+}
+
 export class Deque<T> {
-  private items: T[] = [];
+  private head: Node<T> | null = null;
+  private tail: Node<T> | null = null;
+  private length = 0;
 
-  /** 从队头插入 */
-  pushFront(item: T): void {
-    this.items.unshift(item);
+  pushFront(value: T): void {
+    const node: Node<T> = { value, prev: null, next: this.head };
+    if (this.head) this.head.prev = node;
+    this.head = node;
+    if (!this.tail) this.tail = node;
+    this.length++;
   }
 
-  /** 从队尾插入 */
-  pushBack(item: T): void {
-    this.items.push(item);
+  pushBack(value: T): void {
+    const node: Node<T> = { value, prev: this.tail, next: null };
+    if (this.tail) this.tail.next = node;
+    this.tail = node;
+    if (!this.head) this.head = node;
+    this.length++;
   }
 
-  /** 从队头弹出 */
   popFront(): T | undefined {
-    return this.items.shift();
+    if (!this.head) return undefined;
+    const val = this.head.value;
+    this.head = this.head.next;
+    if (this.head) this.head.prev = null;
+    else this.tail = null;
+    this.length--;
+    return val;
   }
 
-  /** 从队尾弹出 */
   popBack(): T | undefined {
-    return this.items.pop();
+    if (!this.tail) return undefined;
+    const val = this.tail.value;
+    this.tail = this.tail.prev;
+    if (this.tail) this.tail.next = null;
+    else this.head = null;
+    this.length--;
+    return val;
   }
 
-  /** 查看队头 */
   peekFront(): T | undefined {
-    return this.items[0];
+    return this.head?.value;
   }
 
-  /** 查看队尾 */
   peekBack(): T | undefined {
-    return this.items[this.items.length - 1];
+    return this.tail?.value;
   }
 
-  /** 获取队列大小 */
-  get size(): number {
-    return this.items.length;
+  size(): number {
+    return this.length;
   }
 
-  /** 是否为空 */
   isEmpty(): boolean {
-    return this.items.length === 0;
+    return this.length === 0;
   }
 
-  /** 清空 */
-  clear(): void {
-    this.items = [];
-  }
-
-  /** 转为数组（从前到后） */
   toArray(): T[] {
-    return [...this.items];
-  }
-
-  /** 按索引访问（0=队头） */
-  at(index: number): T | undefined {
-    if (index < 0) return this.items[this.items.length + index];
-    return this.items[index];
+    const result: T[] = [];
+    let node = this.head;
+    while (node) {
+      result.push(node.value);
+      node = node.next;
+    }
+    return result;
   }
 }
