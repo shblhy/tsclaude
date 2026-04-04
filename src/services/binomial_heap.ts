@@ -1,87 +1,86 @@
-/**
- * Binomial Heap - a forest of binomial trees supporting O(log n) merge.
- */
-interface BNode {
-  value: number;
+// Binomial Heap: O(log n) insert/extractMin/merge
+interface BNode<T> {
+  key: T;
   degree: number;
-  children: BNode[];
+  parent: BNode<T> | null;
+  child: BNode<T> | null;
+  sibling: BNode<T> | null;
 }
 
-function linkTrees(a: BNode, b: BNode): BNode {
-  if (a.value <= b.value) {
-    a.children.push(b);
-    a.degree++;
-    return a;
-  }
-  b.children.push(a);
-  b.degree++;
-  return b;
-}
-
-function mergeForests(a: BNode[], b: BNode[]): BNode[] {
-  const result: BNode[] = [];
-  let i = 0, j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i].degree <= b[j].degree) result.push(a[i++]);
-    else result.push(b[j++]);
-  }
-  while (i < a.length) result.push(a[i++]);
-  while (j < b.length) result.push(b[j++]);
-  return result;
-}
-
-function consolidate(trees: BNode[]): BNode[] {
-  const result: BNode[] = [];
-  let carry: BNode | null = null;
-
-  for (let i = 0; i < trees.length || carry !== null; i++) {
-    const t = i < trees.length ? trees[i] : null;
-    if (!carry && !t) break;
-    if (!carry) { result.push(t!); continue; }
-    if (!t) { result.push(carry); carry = null; continue; }
-    if (carry.degree < t.degree) { result.push(carry); carry = null; if (t) result.push(t); }
-    else if (carry.degree > t.degree) { result.push(t); }
-    else carry = linkTrees(carry, t);
-  }
-
-  return result;
-}
-
-export class BinomialHeap {
-  private trees: BNode[] = [];
+export class BinomialHeap<T> {
+  private head: BNode<T> | null = null;
   private _size = 0;
 
-  insert(value: number): void {
-    const node: BNode = { value, degree: 0, children: [] };
-    this.trees = consolidate(mergeForests(this.trees, [node]));
-    this._size++;
+  private newNode(key: T): BNode<T> {
+    return { key, degree: 0, parent: null, child: null, sibling: null };
   }
 
-  findMin(): number | null {
-    if (this.trees.length === 0) return null;
-    return Math.min(...this.trees.map(t => t.value));
+  private link(y: BNode<T>, z: BNode<T>): void {
+    y.parent = z; y.sibling = z.child; z.child = y; z.degree++;
   }
 
-  deleteMin(): number | null {
-    if (this.trees.length === 0) return null;
-    let minIdx = 0;
-    for (let i = 1; i < this.trees.length; i++) {
-      if (this.trees[i].value < this.trees[minIdx].value) minIdx = i;
+  private mergeHeaps(h1: BNode<T> | null, h2: BNode<T> | null): BNode<T> | null {
+    if (!h1) return h2; if (!h2) return h1;
+    if (h1.degree <= h2.degree) { h1.sibling = this.mergeHeaps(h1.sibling, h2); return h1; }
+    h2.sibling = this.mergeHeaps(h1, h2.sibling); return h2;
+  }
+
+  private unionHeads(h: BNode<T> | null): BNode<T> | null {
+    if (!h) return null;
+    let prev: BNode<T> | null = null, cur = h, next = cur.sibling;
+    while (next) {
+      if (cur.degree !== next.degree || (next.sibling && next.sibling.degree === cur.degree)) {
+        prev = cur; cur = next;
+      } else if (cur.key <= next.key) {
+        cur.sibling = next.sibling; this.link(next, cur);
+      } else {
+        if (!prev) h = next; else prev.sibling = next;
+        this.link(cur, next); cur = next;
+      }
+      next = cur.sibling;
     }
-    const minNode = this.trees[minIdx];
-    this.trees.splice(minIdx, 1);
-    const children = minNode.children.reverse();
-    this.trees = consolidate(mergeForests(this.trees, children));
+    return h;
+  }
+
+  private insertHead(node: BNode<T>): void {
+    const merged = this.mergeHeaps(node, this.head);
+    this.head = this.unionHeads(merged);
+  }
+
+  insert(key: T): void { this.insertHead(this.newNode(key)); this._size++; }
+
+  findMin(): T | null {
+    if (!this.head) return null;
+    let min = this.head;
+    let cur = this.head.sibling;
+    while (cur) { if (cur.key < min.key) min = cur; cur = cur.sibling; }
+    return min.key;
+  }
+
+  extractMin(): T | null {
+    if (!this.head) return null;
+    let minPrev: BNode<T> | null = null, min = this.head;
+    let prev: BNode<T> | null = null, cur = this.head;
+    while (cur) {
+      if (cur.key < min.key) { minPrev = prev; min = cur; }
+      prev = cur; cur = cur.sibling;
+    }
+    if (minPrev) minPrev.sibling = min.sibling; else this.head = min.sibling;
+    // reverse children
+    let child = min.child, childPrev: BNode<T> | null = null;
+    while (child) { const next = child.sibling; child.sibling = childPrev; child.parent = null; childPrev = child; child = next; }
+    const merged = this.mergeHeaps(childPrev, this.head);
+    this.head = this.unionHeads(merged);
     this._size--;
-    return minNode.value;
+    return min.key;
   }
 
-  merge(other: BinomialHeap): void {
-    this.trees = consolidate(mergeForests(this.trees, other.trees));
+  merge(other: BinomialHeap<T>): void {
+    const merged = this.mergeHeaps(this.head, other.head);
+    this.head = this.unionHeads(merged);
     this._size += other._size;
+    other.head = null; other._size = 0;
   }
 
-  size(): number {
-    return this._size;
-  }
+  size(): number { return this._size; }
 }
