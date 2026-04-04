@@ -1,8 +1,7 @@
 /**
- * PriorityQueue - 优先队列（二叉堆实现）
+ * PriorityQueue - 优先队列
  *
- * 泛型优先队列，支持自定义比较函数。
- * 使用最小堆实现，dequeue 返回比较值最小的元素。
+ * 基于最小堆实现的优先队列，支持自定义比较器。
  */
 
 export interface PriorityItem<T> {
@@ -10,20 +9,16 @@ export interface PriorityItem<T> {
   value: T;
 }
 
-type Comparator<T> = (a: PriorityItem<T>, b: PriorityItem<T>) => number;
-
 export class PriorityQueue<T> {
   private heap: PriorityItem<T>[] = [];
 
-  constructor(private readonly comparator: Comparator<T>) {}
+  constructor(private readonly comparator: (a: PriorityItem<T>, b: PriorityItem<T>) => number) {}
 
-  /** 入队 */
   enqueue(item: PriorityItem<T>): void {
     this.heap.push(item);
     this.bubbleUp(this.heap.length - 1);
   }
 
-  /** 出队（返回优先级最高的元素） */
   dequeue(): PriorityItem<T> | undefined {
     if (this.heap.length === 0) return undefined;
     const top = this.heap[0];
@@ -35,47 +30,44 @@ export class PriorityQueue<T> {
     return top;
   }
 
-  /** 查看队首元素（不移除） */
   peek(): PriorityItem<T> | undefined {
     return this.heap[0];
   }
 
-  /** 队列大小 */
   size(): number {
     return this.heap.length;
   }
 
-  /** 是否为空 */
   isEmpty(): boolean {
     return this.heap.length === 0;
   }
 
-  /** 清空队列 */
-  clear(): void {
-    this.heap = [];
-  }
-
-  private bubbleUp(i: number): void {
-    while (i > 0) {
-      const parent = Math.floor((i - 1) / 2);
-      if (this.comparator(this.heap[i], this.heap[parent]) < 0) {
-        [this.heap[i], this.heap[parent]] = [this.heap[parent], this.heap[i]];
-        i = parent;
-      } else break;
+  private bubbleUp(index: number): void {
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (this.comparator(this.heap[index], this.heap[parent]) < 0) {
+        [this.heap[index], this.heap[parent]] = [this.heap[parent], this.heap[index]];
+        index = parent;
+      } else {
+        break;
+      }
     }
   }
 
-  private sinkDown(i: number): void {
+  private sinkDown(index: number): void {
     const n = this.heap.length;
     while (true) {
-      let smallest = i;
-      const l = 2 * i + 1;
-      const r = 2 * i + 2;
-      if (l < n && this.comparator(this.heap[l], this.heap[smallest]) < 0) smallest = l;
-      if (r < n && this.comparator(this.heap[r], this.heap[smallest]) < 0) smallest = r;
-      if (smallest === i) break;
-      [this.heap[i], this.heap[smallest]] = [this.heap[smallest], this.heap[i]];
-      i = smallest;
+      let smallest = index;
+      const left = 2 * index + 1;
+      const right = 2 * index + 2;
+      if (left < n && this.comparator(this.heap[left], this.heap[smallest]) < 0) smallest = left;
+      if (right < n && this.comparator(this.heap[right], this.heap[smallest]) < 0) smallest = right;
+      if (smallest !== index) {
+        [this.heap[index], this.heap[smallest]] = [this.heap[smallest], this.heap[index]];
+        index = smallest;
+      } else {
+        break;
+      }
     }
   }
 }

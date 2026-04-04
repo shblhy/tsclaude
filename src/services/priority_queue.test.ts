@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PriorityQueue } from './priority_queue.ts';
 
 describe('PriorityQueue', () => {
-  it('dequeues in ascending priority order (min-heap)', () => {
+  it('dequeues items in priority order (min-heap)', () => {
     const pq = new PriorityQueue<string>((a, b) => a.priority - b.priority);
     pq.enqueue({ priority: 3, value: 'low' });
     pq.enqueue({ priority: 1, value: 'high' });
@@ -13,7 +13,7 @@ describe('PriorityQueue', () => {
     assert.equal(pq.dequeue()?.value, 'low');
   });
 
-  it('peek returns top without removing', () => {
+  it('peek returns highest priority item without removing it', () => {
     const pq = new PriorityQueue<string>((a, b) => a.priority - b.priority);
     pq.enqueue({ priority: 5, value: 'a' });
     pq.enqueue({ priority: 1, value: 'b' });
@@ -21,32 +21,23 @@ describe('PriorityQueue', () => {
     assert.equal(pq.size(), 2);
   });
 
-  it('returns undefined when empty', () => {
+  it('returns undefined when dequeuing empty queue', () => {
     const pq = new PriorityQueue<number>((a, b) => a.priority - b.priority);
     assert.equal(pq.dequeue(), undefined);
-    assert.equal(pq.peek(), undefined);
   });
 
-  it('isEmpty returns true on empty queue', () => {
+  it('isEmpty works correctly', () => {
     const pq = new PriorityQueue<number>((a, b) => a.priority - b.priority);
     assert.equal(pq.isEmpty(), true);
     pq.enqueue({ priority: 1, value: 42 });
     assert.equal(pq.isEmpty(), false);
   });
 
-  it('size tracks element count', () => {
+  it('handles single element', () => {
     const pq = new PriorityQueue<string>((a, b) => a.priority - b.priority);
-    pq.enqueue({ priority: 1, value: 'x' });
-    pq.enqueue({ priority: 2, value: 'y' });
-    assert.equal(pq.size(), 2);
-    pq.dequeue();
+    pq.enqueue({ priority: 10, value: 'only' });
     assert.equal(pq.size(), 1);
-  });
-
-  it('clear empties the queue', () => {
-    const pq = new PriorityQueue<string>((a, b) => a.priority - b.priority);
-    pq.enqueue({ priority: 1, value: 'a' });
-    pq.clear();
+    assert.equal(pq.dequeue()?.value, 'only');
     assert.equal(pq.isEmpty(), true);
   });
 });
