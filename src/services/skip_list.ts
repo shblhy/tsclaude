@@ -1,67 +1,90 @@
+// Skip List: probabilistic O(log n) search/insert/delete
 interface SkipNode<T> {
-  value: T;
+  key: T;
   next: (SkipNode<T> | null)[];
 }
 
 export class SkipList<T> {
+  private readonly MAX_LEVEL = 16;
+  private readonly P = 0.5;
   private head: SkipNode<T>;
-  private maxLevel: number;
-  private compare: (a: T, b: T) => number;
+  private level = 0;
+  private _size = 0;
 
-  constructor(maxLevel = 16, compare?: (a: T, b: T) => number) {
-    this.maxLevel = maxLevel;
-    this.compare = compare || ((a, b) => a < b ? -1 : a > b ? 1 : 0);
-    this.head = { value: null as any, next: new Array(maxLevel).fill(null) };
+  constructor() {
+    this.head = { key: null as any, next: new Array(this.MAX_LEVEL).fill(null) };
   }
 
-  private randomLevel(): number {
-    let level = 1;
-    while (Math.random() < 0.5 && level < this.maxLevel) level++;
-    return level;
+  private randLevel(): number {
+    let l = 1;
+    while (Math.random() < this.P && l < this.MAX_LEVEL) l++;
+    return l;
   }
 
-  insert(value: T): void {
-    const update: (SkipNode<T> | null)[] = new Array(this.maxLevel).fill(null);
-    let current = this.head;
-    for (let i = this.maxLevel - 1; i >= 0; i--) {
-      while (current.next[i] && this.compare(current.next[i]!.value, value) < 0) current = current.next[i]!;
-      update[i] = current;
+  insert(key: T): void {
+    const update: (SkipNode<T> | null)[] = new Array(this.MAX_LEVEL).fill(null);
+    let cur: SkipNode<T> = this.head;
+    for (let i = this.level - 1; i >= 0; i--) {
+      while (cur.next[i] && cur.next[i]!.key < key) cur = cur.next[i]!;
+      update[i] = cur;
     }
-    const level = this.randomLevel();
-    const node: SkipNode<T> = { value, next: new Array(level).fill(null) };
-    for (let i = 0; i < level; i++) {
-      node.next[i] = update[i] ? update[i]!.next[i] : null;
-      if (update[i]) update[i]!.next[i] = node;
+    const lvl = this.randLevel();
+    if (lvl > this.level) {
+      for (let i = this.level; i < lvl; i++) update[i] = this.head;
+      this.level = lvl;
     }
+    const node: SkipNode<T> = { key, next: new Array(this.MAX_LEVEL).fill(null) };
+    for (let i = 0; i < lvl; i++) {
+      node.next[i] = update[i]!.next[i];
+      update[i]!.next[i] = node;
+    }
+    this._size++;
   }
 
-  search(value: T): boolean {
-    let current = this.head;
-    for (let i = this.maxLevel - 1; i >= 0; i--) {
-      while (current.next[i] && this.compare(current.next[i]!.value, value) < 0) current = current.next[i]!;
+  delete(key: T): void {
+    const update: (SkipNode<T> | null)[] = new Array(this.MAX_LEVEL).fill(null);
+    let cur = this.head;
+    for (let i = this.level - 1; i >= 0; i--) {
+      while (cur.next[i] && cur.next[i]!.key < key) cur = cur.next[i]!;
+      update[i] = cur;
     }
-    return current.next[0] !== null && this.compare(current.next[0].value, value) === 0;
+    const target = cur.next[0];
+    if (!target || target.key !== key) return;
+    for (let i = 0; i < this.level; i++) {
+      if (update[i]!.next[i] !== target) break;
+      update[i]!.next[i] = target.next[i];
+    }
+    while (this.level > 0 && !this.head.next[this.level - 1]) this.level--;
+    this._size--;
   }
 
-  delete(value: T): void {
-    const update: (SkipNode<T> | null)[] = new Array(this.maxLevel).fill(null);
-    let current = this.head;
-    for (let i = this.maxLevel - 1; i >= 0; i--) {
-      while (current.next[i] && this.compare(current.next[i]!.value, value) < 0) current = current.next[i]!;
-      update[i] = current;
-    }
-    const target = current.next[0];
-    if (target && this.compare(target.value, value) === 0) {
-      for (let i = 0; i < this.maxLevel; i++) {
-        if (update[i] && update[i]!.next[i] === target) update[i]!.next[i] = target.next[i];
-      }
-    }
+  search(key: T): boolean {
+    let cur = this.head;
+    for (let i = this.level - 1; i >= 0; i--)
+      while (cur.next[i] && cur.next[i]!.key < key) cur = cur.next[i]!;
+    return cur.next[0]?.key === key;
+  }
+
+  floor(key: T): T | null {
+    let cur = this.head, res: T | null = null;
+    for (let i = this.level - 1; i >= 0; i--)
+      while (cur.next[i] && cur.next[i]!.key <= key) { cur = cur.next[i]!; res = cur.key; }
+    return res;
+  }
+
+  ceil(key: T): T | null {
+    let cur = this.head;
+    for (let i = this.level - 1; i >= 0; i--)
+      while (cur.next[i] && cur.next[i]!.key < key) cur = cur.next[i]!;
+    return cur.next[0]?.key ?? null;
   }
 
   toArray(): T[] {
-    const result: T[] = [];
-    let current = this.head.next[0];
-    while (current) { result.push(current.value); current = current.next[0]; }
-    return result;
+    const arr: T[] = [];
+    let cur = this.head.next[0];
+    while (cur) { arr.push(cur.key); cur = cur.next[0]; }
+    return arr;
   }
+
+  size(): number { return this._size; }
 }
