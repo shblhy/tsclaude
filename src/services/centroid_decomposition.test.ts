@@ -1,26 +1,42 @@
-import { strict as assert } from 'assert';
-import { test } from 'node:test';
-import { CentroidDecomposition } from './centroid_decomposition.ts';
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { CentroidDecomposition } from "./centroid_decomposition.js";
 
-test('centroid path has nodes', () => {
-  // Path graph: 0-1-2-3-4
-  const adj = [[1], [0,2], [1,3], [2,4], [3]];
-  const cd = new CentroidDecomposition(adj);
-  const path = cd.getCentroidPath(0);
-  assert.ok(path.length > 0);
-  assert.equal(path[0], 0);
-});
+describe("CentroidDecomposition", () => {
+  it("finds centroid of path graph", () => {
+    // Path: 0-1-2-3-4
+    const cd = new CentroidDecomposition(5);
+    cd.addEdge(0, 1);
+    cd.addEdge(1, 2);
+    cd.addEdge(2, 3);
+    cd.addEdge(3, 4);
+    const centroid = cd.findCentroid(0, -1, 5);
+    assert.equal(centroid, 2); // Middle node is centroid
+  });
 
-test('star graph centroid is center', () => {
-  // Star: 0 connects to 1,2,3,4
-  const adj = [[1,2,3,4],[0],[0],[0],[0]];
-  const cd = new CentroidDecomposition(adj);
-  // The centroid parent of leaf should eventually lead to root
-  const path = cd.getCentroidPath(1);
-  assert.ok(path.includes(0));
-});
+  it("finds centroid of star graph", () => {
+    // Star: center=0, leaves=1,2,3,4
+    const cd = new CentroidDecomposition(5);
+    cd.addEdge(0, 1);
+    cd.addEdge(0, 2);
+    cd.addEdge(0, 3);
+    cd.addEdge(0, 4);
+    const centroid = cd.findCentroid(0, -1, 5);
+    assert.equal(centroid, 0); // Center is centroid
+  });
 
-test('single node tree', () => {
-  const cd = new CentroidDecomposition([[]] );
-  assert.equal(cd.getCentroidParent(0), -1);
+  it("counts paths of given length", () => {
+    // Path: 0-1-2-3 with unit weights
+    const cd = new CentroidDecomposition(4);
+    cd.addEdge(0, 1);
+    cd.addEdge(1, 2);
+    cd.addEdge(2, 3);
+    cd.build();
+    // Paths of length 1: (0,1),(1,2),(2,3) => 3
+    assert.equal(cd.countPathsOfLength(1), 3);
+    // Paths of length 2: (0,2),(1,3) => 2
+    assert.equal(cd.countPathsOfLength(2), 2);
+    // Paths of length 3: (0,3) => 1
+    assert.equal(cd.countPathsOfLength(3), 1);
+  });
 });
