@@ -1,122 +1,67 @@
-/**
- * SkipList - 跳表
- *
- * 有序的概率数据结构，支持 O(log n) 期望的查找、插入、删除。
- * 比 BST 更简单实现，常用于内存中有序数据集。
- */
-
-const MAX_LEVEL = 16;
-const PROBABILITY = 0.5;
-
 interface SkipNode<T> {
-  key: number;
   value: T;
-  forward: Array<SkipNode<T> | null>;
+  next: (SkipNode<T> | null)[];
 }
 
-export class SkipList<T = number> {
-  private header: SkipNode<T>;
-  private level: number = 0;
-  private _size: number = 0;
+export class SkipList<T> {
+  private head: SkipNode<T>;
+  private maxLevel: number;
+  private compare: (a: T, b: T) => number;
 
-  constructor() {
-    this.header = {
-      key: -Infinity,
-      value: null as unknown as T,
-      forward: new Array(MAX_LEVEL).fill(null),
-    };
+  constructor(maxLevel = 16, compare?: (a: T, b: T) => number) {
+    this.maxLevel = maxLevel;
+    this.compare = compare || ((a, b) => a < b ? -1 : a > b ? 1 : 0);
+    this.head = { value: null as any, next: new Array(maxLevel).fill(null) };
   }
-
-  /** 插入键值对 */
-  insert(key: number, value: T): void {
-    const update: Array<SkipNode<T>> = new Array(MAX_LEVEL).fill(this.header);
-    let current = this.header;
-
-    for (let i = this.level - 1; i >= 0; i--) {
-      while (current.forward[i] !== null && current.forward[i]!.key < key) {
-        current = current.forward[i]!;
-      }
-      update[i] = current;
-    }
-
-    current = current.forward[0] ?? this.header;
-
-    // 若 key 已存在，更新值
-    if (current !== this.header && current.key === key) {
-      current.value = value;
-      return;
-    }
-
-    const newLevel = this.randomLevel();
-    if (newLevel > this.level) {
-      for (let i = this.level; i < newLevel; i++) update[i] = this.header;
-      this.level = newLevel;
-    }
-
-    const node: SkipNode<T> = { key, value, forward: new Array(MAX_LEVEL).fill(null) };
-    for (let i = 0; i < newLevel; i++) {
-      node.forward[i] = update[i].forward[i];
-      update[i].forward[i] = node;
-    }
-    this._size++;
-  }
-
-  /** 查找键，返回对应值 */
-  search(key: number): T | undefined {
-    let current = this.header;
-    for (let i = this.level - 1; i >= 0; i--) {
-      while (current.forward[i] !== null && current.forward[i]!.key < key) {
-        current = current.forward[i]!;
-      }
-    }
-    current = current.forward[0]!;
-    if (current && current.key === key) return current.value;
-    return undefined;
-  }
-
-  /** 删除键 */
-  delete(key: number): boolean {
-    const update: Array<SkipNode<T>> = new Array(MAX_LEVEL).fill(this.header);
-    let current = this.header;
-
-    for (let i = this.level - 1; i >= 0; i--) {
-      while (current.forward[i] !== null && current.forward[i]!.key < key) {
-        current = current.forward[i]!;
-      }
-      update[i] = current;
-    }
-
-    current = current.forward[0]!;
-    if (!current || current.key !== key) return false;
-
-    for (let i = 0; i < this.level; i++) {
-      if (update[i].forward[i] !== current) break;
-      update[i].forward[i] = current.forward[i];
-    }
-
-    while (this.level > 0 && this.header.forward[this.level - 1] === null) {
-      this.level--;
-    }
-    this._size--;
-    return true;
-  }
-
-  /** 获取有序的所有键 */
-  keys(): number[] {
-    const result: number[] = [];
-    let current = this.header.forward[0];
-    while (current) {
-      result.push(current.key);
-      current = current.forward[0];
-    }
-    return result;
-  }
-
-  get size(): number { return this._size; }
 
   private randomLevel(): number {
     let level = 1;
-    while (Math.random() < PROBABILITY && level < MAX_LEVEL) level++;
+    while (Math.random() < 0.5 && level < this.maxLevel) level++;
     return level;
+  }
+
+  insert(value: T): void {
+    const update: (SkipNode<T> | null)[] = new Array(this.maxLevel).fill(null);
+    let current = this.head;
+    for (let i = this.maxLevel - 1; i >= 0; i--) {
+      while (current.next[i] && this.compare(current.next[i]!.value, value) < 0) current = current.next[i]!;
+      update[i] = current;
+    }
+    const level = this.randomLevel();
+    const node: SkipNode<T> = { value, next: new Array(level).fill(null) };
+    for (let i = 0; i < level; i++) {
+      node.next[i] = update[i] ? update[i]!.next[i] : null;
+      if (update[i]) update[i]!.next[i] = node;
+    }
+  }
+
+  search(value: T): boolean {
+    let current = this.head;
+    for (let i = this.maxLevel - 1; i >= 0; i--) {
+      while (current.next[i] && this.compare(current.next[i]!.value, value) < 0) current = current.next[i]!;
+    }
+    return current.next[0] !== null && this.compare(current.next[0].value, value) === 0;
+  }
+
+  delete(value: T): void {
+    const update: (SkipNode<T> | null)[] = new Array(this.maxLevel).fill(null);
+    let current = this.head;
+    for (let i = this.maxLevel - 1; i >= 0; i--) {
+      while (current.next[i] && this.compare(current.next[i]!.value, value) < 0) current = current.next[i]!;
+      update[i] = current;
+    }
+    const target = current.next[0];
+    if (target && this.compare(target.value, value) === 0) {
+      for (let i = 0; i < this.maxLevel; i++) {
+        if (update[i] && update[i]!.next[i] === target) update[i]!.next[i] = target.next[i];
+      }
+    }
+  }
+
+  toArray(): T[] {
+    const result: T[] = [];
+    let current = this.head.next[0];
+    while (current) { result.push(current.value); current = current.next[0]; }
+    return result;
   }
 }
