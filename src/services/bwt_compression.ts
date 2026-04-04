@@ -22,18 +22,49 @@ export function bwtEncode(s: string): BWTResult {
 
 export function bwtDecode(transformed: string, primaryIndex: number): string {
   const n = transformed.length;
-  // Build F column (sorted) and LF mapping
-  const chars = transformed.split("").map((c, i) => ({ c, i }));
-  chars.sort((a, b) => a.c < b.c ? -1 : a.c > b.c ? 1 : a.i - b.i);
+  // Build LF mapping: last column L = transformed, first column F = sorted(L)
+  const L = transformed.split("");
+  const F = [...L].sort();
 
+  // Count rank of each char in L and F to build LF mapping
   const lf = new Int32Array(n);
-  for (let i = 0; i < n; i++) lf[chars[i].i] = i;
+  const rankF = new Map<string, number>();
+  const rankL = new Map<string, number>();
 
+  // Assign rank to F entries
+  const fRank: number[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = F[i];
+    const r = rankF.get(c) ?? 0;
+    fRank[i] = r;
+    rankF.set(c, r + 1);
+  }
+
+  // For each position in L, find matching position in F
+  const lRank: number[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = L[i];
+    const r = rankL.get(c) ?? 0;
+    lRank[i] = r;
+    rankL.set(c, r + 1);
+  }
+
+  // Build F lookup: char + rank -> index in F
+  const fIndex = new Map<string, number>();
+  for (let i = 0; i < n; i++) {
+    fIndex.set(`${F[i]}:${fRank[i]}`, i);
+  }
+
+  for (let i = 0; i < n; i++) {
+    lf[i] = fIndex.get(`${L[i]}:${lRank[i]}`)!;
+  }
+
+  // Reconstruct original string
   const result: string[] = [];
   let row = primaryIndex;
   for (let i = 0; i < n; i++) {
-    result.push(chars[row].c);
+    result.push(F[row]);
     row = lf[row];
   }
-  return result.reverse().join("");
+  return result.join("");
 }
