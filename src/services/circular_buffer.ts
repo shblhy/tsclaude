@@ -1,61 +1,33 @@
-/**
- * CircularBuffer - 循环缓冲区
- *
- * 固定容量的环形缓冲区，满时覆盖最旧数据。
- */
 export class CircularBuffer<T> {
   private buffer: (T | undefined)[];
-  private readIndex = 0;
-  private writeIndex = 0;
-  private length = 0;
-  private capacity: number;
+  private head = 0;
+  private tail = 0;
+  private _size = 0;
+  private _capacity: number;
 
   constructor(capacity: number) {
-    this.capacity = capacity;
-    this.buffer = new Array(capacity).fill(undefined);
+    this._capacity = capacity;
+    this.buffer = new Array(capacity);
   }
 
-  write(value: T): void {
-    this.buffer[this.writeIndex] = value;
-    if (this.length === this.capacity) {
-      this.readIndex = (this.readIndex + 1) % this.capacity;
-    } else {
-      this.length++;
+  enqueue(item: T): void {
+    if (this._size === this._capacity) {
+      this.head = (this.head + 1) % this._capacity;
+      this._size--;
     }
-    this.writeIndex = (this.writeIndex + 1) % this.capacity;
+    this.buffer[this.tail] = item;
+    this.tail = (this.tail + 1) % this._capacity;
+    this._size++;
   }
 
-  read(): T | undefined {
-    if (this.length === 0) return undefined;
-    const value = this.buffer[this.readIndex];
-    this.buffer[this.readIndex] = undefined;
-    this.readIndex = (this.readIndex + 1) % this.capacity;
-    this.length--;
-    return value;
+  dequeue(): T | undefined {
+    if (this._size === 0) return undefined;
+    const item = this.buffer[this.head];
+    this.head = (this.head + 1) % this._capacity;
+    this._size--;
+    return item;
   }
 
-  peek(): T | undefined {
-    if (this.length === 0) return undefined;
-    return this.buffer[this.readIndex];
-  }
-
-  size(): number {
-    return this.length;
-  }
-
-  isFull(): boolean {
-    return this.length === this.capacity;
-  }
-
-  isEmpty(): boolean {
-    return this.length === 0;
-  }
-
-  toArray(): T[] {
-    const result: T[] = [];
-    for (let i = 0; i < this.length; i++) {
-      result.push(this.buffer[(this.readIndex + i) % this.capacity] as T);
-    }
-    return result;
-  }
+  get size(): number { return this._size; }
+  get capacity(): number { return this._capacity; }
 }
