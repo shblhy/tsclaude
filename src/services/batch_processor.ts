@@ -1,71 +1,46 @@
 /**
- * 第3层：业务逻辑层 - 批处理器
+ * BatchProcessor - 批处理器
  *
- * 核心职责：
- * - 批量收集数据
- * - 按大小或时间触发处理
- * - 错误处理
+ * 将大量数据分批处理，支持进度回调和结果收集。
  */
 
-export interface BatchProcessorOptions<T> {
-  maxSize: number;
-  maxWait?: number;
-  process: (items: T[]) => Promise<void>;
-  onError?: (error: Error) => void;
+export interface BatchOptions<T, R = void> {
+  batchSize: number;
+  onProgress?: (completed: number, total: number) => void;
 }
 
-export class BatchProcessor<T> {
-  private batch: T[] = [];
-  private timer: NodeJS.Timeout | undefined;
-  private options: BatchProcessorOptions<T>;
+export class BatchProcessor<T, R = void> {
+  constructor(
+    private readonly handler: (items: T[]) => Promise<R extends void ? void : R[]>,
+    private readonly options: BatchOptions<T, R>
+  ) {}
 
-  constructor(options: BatchProcessorOptions<T>) {
-    this.options = options;
-  }
-
-  add(item: T): void {
-    this.batch.push(item);
-
-    if (this.batch.length >= this.options.maxSize) {
-      this.processBatch();
-    } else if (this.options.maxWait && !this.timer) {
-      this.timer = setTimeout(() => {
-        this.processBatch();
-      }, this.options.maxWait);
+  /** 批量处理，不收集返回值 */
+  async process(items: T[]): Promise<void> {
+    if (items.length === 0) return;
+    const { batchSize, onProgress } = this.options;
+    let completed = 0;
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      await (this.handler as (items: T[]) => Promise<void>)(batch);
+      completed += batch.length;
+      onProgress?.(completed, items.length);
     }
   }
 
-  async flush(): Promise<void> {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
+  /** 批量处理并收集所有结果 */
+  async processWithResults(items: T[]): Promise<R[]> {
+    if (items.length === 0) return [];
+    const { batchSize, onProgress } = this.options;
+    const results: R[] = [];
+    let completed = 0;
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      const batchResults = await (this.handler as (items: T[]) => Promise<R[]>)(batch);
+      results.push(...batchResults);
+      completed += batch.length;
+      onProgress?.(completed, items.length);
     }
-
-    if (this.batch.length > 0) {
-      await this.processBatch();
-    }
-  }
-
-  private async processBatch(): Promise<void> {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
-
-    if (this.batch.length === 0) return;
-
-    const items = this.batch.splice(0);
-
-    try {
-      await this.options.process(items);
-    } catch (error) {
-      if (this.options.onError) {
-        this.options.onError(error instanceof Error ? error : new Error(String(error)));
-      }
-    }
-  }
-
-  get size(): number {
-    return this.batch.length;
+    return results;
   }
 }

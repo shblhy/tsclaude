@@ -1,94 +1,45 @@
 import { describe, it } from 'node:test';
-import assert from 'node:assert';
-import { BatchProcessor } from './batch_processor.js';
+import assert from 'node:assert/strict';
+import { BatchProcessor } from './batch_processor.ts';
 
 describe('BatchProcessor', () => {
-  it('should batch items by size', async () => {
+  it('processes items in batches of specified size', async () => {
     const batches: number[][] = [];
-    const processor = new BatchProcessor<number>({
-      maxSize: 3,
-      process: async (items) => {
-        batches.push([...items]);
-      },
-    });
+    const processor = new BatchProcessor<number>(async (items) => {
+      batches.push([...items]);
+    }, { batchSize: 3 });
 
-    processor.add(1);
-    processor.add(2);
-    processor.add(3);
-
-    await new Promise(r => setTimeout(r, 10));
-    assert.deepStrictEqual(batches, [[1, 2, 3]]);
+    await processor.process([1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(batches.length, 3);
+    assert.deepEqual(batches[0], [1, 2, 3]);
+    assert.deepEqual(batches[1], [4, 5, 6]);
+    assert.deepEqual(batches[2], [7]);
   });
 
-  it('should batch items by time', async () => {
-    const batches: number[][] = [];
-    const processor = new BatchProcessor<number>({
-      maxSize: 10,
-      maxWait: 50,
-      process: async (items) => {
-        batches.push([...items]);
-      },
-    });
-
-    processor.add(1);
-    processor.add(2);
-
-    await new Promise(r => setTimeout(r, 60));
-    assert.deepStrictEqual(batches, [[1, 2]]);
+  it('handles empty input', async () => {
+    let called = false;
+    const processor = new BatchProcessor<number>(async () => { called = true; }, { batchSize: 5 });
+    await processor.process([]);
+    assert.equal(called, false);
   });
 
-  it('should process multiple batches', async () => {
-    const batches: number[][] = [];
-    const processor = new BatchProcessor<number>({
-      maxSize: 2,
-      process: async (items) => {
-        batches.push([...items]);
-      },
-    });
+  it('collects results from each batch', async () => {
+    const processor = new BatchProcessor<number, number>(async (items) => {
+      return items.map(n => n * 2);
+    }, { batchSize: 2 });
 
-    processor.add(1);
-    processor.add(2);
-    processor.add(3);
-    processor.add(4);
-
-    await new Promise(r => setTimeout(r, 10));
-    assert.strictEqual(batches.length, 2);
-    assert.deepStrictEqual(batches[0], [1, 2]);
-    assert.deepStrictEqual(batches[1], [3, 4]);
+    const results = await processor.processWithResults([1, 2, 3]);
+    assert.deepEqual(results, [2, 4, 6]);
   });
 
-  it('should flush remaining items', async () => {
-    const batches: number[][] = [];
-    const processor = new BatchProcessor<number>({
-      maxSize: 10,
-      process: async (items) => {
-        batches.push([...items]);
-      },
+  it('reports progress through callback', async () => {
+    const progress: number[] = [];
+    const processor = new BatchProcessor<number>(async () => {}, {
+      batchSize: 2,
+      onProgress: (completed, total) => progress.push(completed),
     });
 
-    processor.add(1);
-    processor.add(2);
-    await processor.flush();
-
-    assert.deepStrictEqual(batches, [[1, 2]]);
-  });
-
-  it('should handle processing errors', async () => {
-    let errorCount = 0;
-    const processor = new BatchProcessor<number>({
-      maxSize: 2,
-      process: async () => {
-        throw new Error('Process failed');
-      },
-      onError: () => {
-        errorCount++;
-      },
-    });
-
-    processor.add(1);
-    processor.add(2);
-
-    await new Promise(r => setTimeout(r, 10));
-    assert.strictEqual(errorCount, 1);
+    await processor.process([1, 2, 3, 4]);
+    assert.deepEqual(progress, [2, 4]);
   });
 });
