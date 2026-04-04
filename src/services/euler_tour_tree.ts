@@ -1,44 +1,56 @@
-/**
- * EulerTourTree 欧拉游览树
- * - 将树的DFS序映射到数组
- * - 支持子树查询和路径操作
- */
+// Euler Tour Tree: DFS in/out timestamps for subtree queries and ancestor checks
 
 export class EulerTourTree {
+  private n: number;
+  private adj: number[][];
   private tin: number[];
   private tout: number[];
-  private order: number[];
   private timer = 0;
 
-  constructor(private adj: number[][], root = 0) {
-    const n = adj.length;
+  constructor(n: number) {
+    this.n = n;
+    this.adj = Array.from({ length: n }, () => []);
     this.tin = new Array(n).fill(0);
     this.tout = new Array(n).fill(0);
-    this.order = [];
-    this.dfs(root, -1);
   }
 
-  private dfs(v: number, parent: number): void {
+  addEdge(u: number, v: number): void {
+    this.adj[u].push(v);
+    this.adj[v].push(u);
+  }
+
+  build(root: number): void {
+    this.timer = 0;
+    this._dfs(root, -1);
+  }
+
+  private _dfs(v: number, parent: number): void {
     this.tin[v] = this.timer++;
-    this.order.push(v);
     for (const u of this.adj[v]) {
-      if (u !== parent) this.dfs(u, v);
+      if (u !== parent) this._dfs(u, v);
     }
     this.tout[v] = this.timer - 1;
   }
 
-  // Is u an ancestor of v?
+  // Returns [inTime, outTime] for node v
+  getRange(v: number): [number, number] {
+    return [this.tin[v], this.tout[v]];
+  }
+
+  // Check if u is an ancestor of v
   isAncestor(u: number, v: number): boolean {
     return this.tin[u] <= this.tin[v] && this.tout[v] <= this.tout[u];
   }
 
-  // Get subtree range [tin, tout] for node v
-  subtreeRange(v: number): [number, number] {
-    return [this.tin[v], this.tout[v]];
+  // Get DFS order array (preorder)
+  getDfsOrder(): number[] {
+    const order = new Array(this.n);
+    for (let i = 0; i < this.n; i++) order[this.tin[i]] = i;
+    return order;
   }
 
-  // Get DFS order array
-  getOrder(): number[] { return [...this.order]; }
-  getIn(v: number): number { return this.tin[v]; }
-  getOut(v: number): number { return this.tout[v]; }
+  // Count nodes in subtree of v
+  subtreeSize(v: number): number {
+    return this.tout[v] - this.tin[v] + 1;
+  }
 }
