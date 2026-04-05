@@ -25,6 +25,10 @@ import { TodoWriteTool } from './todowrite_tool.js';
 import { SleepTool } from './sleep_tool.js';
 import { BatchTool } from './batch_tool.js';
 import { AgentTool } from './agent_tool.js';
+import { TaskCreateTool } from './task_create_tool.js';
+import { TaskUpdateTool } from './task_update_tool.js';
+import { TaskListTool } from './task_list_tool.js';
+import { TaskGetTool } from './task_get_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -43,6 +47,11 @@ export class ToolRegistry {
     this.register(new TodoWriteTool());
     this.register(new SleepTool());
     this.register(new AgentTool());
+    // Task 管理工具：任务创建、更新、列表、获取
+    this.register(new TaskCreateTool());
+    this.register(new TaskUpdateTool());
+    this.register(new TaskListTool());
+    this.register(new TaskGetTool());
     // BatchTool：并行工具执行，通过 lookupTool 回调查找子工具
     this.register(new BatchTool((name) => this.get(name)));
 
