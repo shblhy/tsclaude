@@ -39,6 +39,8 @@ import { SendMessageTool } from './send_message_tool.js';
 import { AgentMailbox } from '../services/agent_mailbox.js';
 import { TeamCreateTool } from './team_create_tool.js';
 import { TeamDeleteTool } from './team_delete_tool.js';
+import { EnterWorktreeTool } from './enter_worktree_tool.js';
+import { ExitWorktreeTool } from './exit_worktree_tool.js';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -53,6 +55,9 @@ export class ToolRegistry {
     const agentMailbox = new AgentMailbox();
     // Teams 目录（用于团队管理）
     const teamsDir = join(tmpdir(), '.tsclaude', 'teams');
+    // Worktree 工具（共享实例，ExitWorktree 需要访问 EnterWorktree 的会话）
+    const enterWorktreeTool = new EnterWorktreeTool(process.cwd());
+    const exitWorktreeTool = new ExitWorktreeTool(process.cwd(), enterWorktreeTool);
 
     // 只读工具：始终注册
     this.register(new ReadTool());
@@ -83,6 +88,9 @@ export class ToolRegistry {
     // Team 管理工具：创建/删除多 Agent 团队
     this.register(new TeamCreateTool(teamsDir));
     this.register(new TeamDeleteTool(teamsDir));
+    // Worktree 工具：Git worktree 隔离开发
+    this.register(enterWorktreeTool);
+    this.register(exitWorktreeTool);
     // BatchTool：并行工具执行，通过 lookupTool 回调查找子工具
     this.register(new BatchTool((name) => this.get(name)));
 
