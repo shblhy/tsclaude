@@ -41,8 +41,10 @@ import { TeamCreateTool } from './team_create_tool.js';
 import { TeamDeleteTool } from './team_delete_tool.js';
 import { EnterWorktreeTool } from './enter_worktree_tool.js';
 import { ExitWorktreeTool } from './exit_worktree_tool.js';
+import { SkillTool } from './skill_tool.js';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { homedir } from 'os';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -58,6 +60,8 @@ export class ToolRegistry {
     // Worktree 工具（共享实例，ExitWorktree 需要访问 EnterWorktree 的会话）
     const enterWorktreeTool = new EnterWorktreeTool(process.cwd());
     const exitWorktreeTool = new ExitWorktreeTool(process.cwd(), enterWorktreeTool);
+    // Skills 目录（用于技能系统）
+    const skillsDir = join(homedir(), '.claude', 'skills');
 
     // 只读工具：始终注册
     this.register(new ReadTool());
@@ -71,6 +75,8 @@ export class ToolRegistry {
     this.register(new TodoWriteTool());
     this.register(new SleepTool());
     this.register(new AgentTool());
+    // Skill 工具：执行用户定义的技能
+    this.register(new SkillTool(skillsDir));
     // Task 管理工具：任务创建、更新、列表、获取
     this.register(new TaskCreateTool());
     this.register(new TaskUpdateTool());
