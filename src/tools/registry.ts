@@ -29,6 +29,9 @@ import { TaskCreateTool } from './task_create_tool.js';
 import { TaskUpdateTool } from './task_update_tool.js';
 import { TaskListTool } from './task_list_tool.js';
 import { TaskGetTool } from './task_get_tool.js';
+import { CronCreateTool } from './cron_create_tool.js';
+import { CronDeleteTool } from './cron_delete_tool.js';
+import { CronListTool } from './cron_list_tool.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -52,6 +55,10 @@ export class ToolRegistry {
     this.register(new TaskUpdateTool());
     this.register(new TaskListTool());
     this.register(new TaskGetTool());
+    // Cron 调度工具：创建/删除/列出定时任务
+    this.register(new CronCreateTool());
+    this.register(new CronDeleteTool());
+    this.register(new CronListTool());
     // BatchTool：并行工具执行，通过 lookupTool 回调查找子工具
     this.register(new BatchTool((name) => this.get(name)));
 
