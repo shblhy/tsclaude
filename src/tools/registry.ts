@@ -32,12 +32,18 @@ import { TaskGetTool } from './task_get_tool.js';
 import { CronCreateTool } from './cron_create_tool.js';
 import { CronDeleteTool } from './cron_delete_tool.js';
 import { CronListTool } from './cron_list_tool.js';
+import { EnterPlanModeTool } from './enter_plan_mode_tool.js';
+import { ExitPlanModeTool } from './exit_plan_mode_tool.js';
+import { PlanModeManager } from '../services/plan_mode_manager.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private search: ToolSearch | null = null;
 
   constructor(config: Config) {
+    // Plan Mode 管理器（共享实例，供两个工具使用）
+    const planModeManager = new PlanModeManager();
+
     // 只读工具：始终注册
     this.register(new ReadTool());
     this.register(new GlobTool());
@@ -59,6 +65,9 @@ export class ToolRegistry {
     this.register(new CronCreateTool());
     this.register(new CronDeleteTool());
     this.register(new CronListTool());
+    // Plan Mode 工具：进入/退出规划模式（共享 PlanModeManager 实例）
+    this.register(new EnterPlanModeTool(planModeManager));
+    this.register(new ExitPlanModeTool(planModeManager));
     // BatchTool：并行工具执行，通过 lookupTool 回调查找子工具
     this.register(new BatchTool((name) => this.get(name)));
 
