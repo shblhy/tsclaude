@@ -35,6 +35,8 @@ import { CronListTool } from './cron_list_tool.js';
 import { EnterPlanModeTool } from './enter_plan_mode_tool.js';
 import { ExitPlanModeTool } from './exit_plan_mode_tool.js';
 import { PlanModeManager } from '../services/plan_mode_manager.js';
+import { SendMessageTool } from './send_message_tool.js';
+import { AgentMailbox } from '../services/agent_mailbox.js';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -43,6 +45,8 @@ export class ToolRegistry {
   constructor(config: Config) {
     // Plan Mode 管理器（共享实例，供两个工具使用）
     const planModeManager = new PlanModeManager();
+    // Agent 邮箱（共享实例）
+    const agentMailbox = new AgentMailbox();
 
     // 只读工具：始终注册
     this.register(new ReadTool());
@@ -68,6 +72,8 @@ export class ToolRegistry {
     // Plan Mode 工具：进入/退出规划模式（共享 PlanModeManager 实例）
     this.register(new EnterPlanModeTool(planModeManager));
     this.register(new ExitPlanModeTool(planModeManager));
+    // SendMessage 工具：Agent 间消息传递
+    this.register(new SendMessageTool('tsclaude', agentMailbox));
     // BatchTool：并行工具执行，通过 lookupTool 回调查找子工具
     this.register(new BatchTool((name) => this.get(name)));
 
