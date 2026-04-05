@@ -37,6 +37,10 @@ import { ExitPlanModeTool } from './exit_plan_mode_tool.js';
 import { PlanModeManager } from '../services/plan_mode_manager.js';
 import { SendMessageTool } from './send_message_tool.js';
 import { AgentMailbox } from '../services/agent_mailbox.js';
+import { TeamCreateTool } from './team_create_tool.js';
+import { TeamDeleteTool } from './team_delete_tool.js';
+import { tmpdir } from 'os';
+import { join } from 'path';
 
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -47,6 +51,8 @@ export class ToolRegistry {
     const planModeManager = new PlanModeManager();
     // Agent 邮箱（共享实例）
     const agentMailbox = new AgentMailbox();
+    // Teams 目录（用于团队管理）
+    const teamsDir = join(tmpdir(), '.tsclaude', 'teams');
 
     // 只读工具：始终注册
     this.register(new ReadTool());
@@ -74,6 +80,9 @@ export class ToolRegistry {
     this.register(new ExitPlanModeTool(planModeManager));
     // SendMessage 工具：Agent 间消息传递
     this.register(new SendMessageTool('tsclaude', agentMailbox));
+    // Team 管理工具：创建/删除多 Agent 团队
+    this.register(new TeamCreateTool(teamsDir));
+    this.register(new TeamDeleteTool(teamsDir));
     // BatchTool：并行工具执行，通过 lookupTool 回调查找子工具
     this.register(new BatchTool((name) => this.get(name)));
 

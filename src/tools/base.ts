@@ -15,7 +15,7 @@ export interface Tool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: object;
-  execute(input: Record<string, unknown>): ToolResult;
+  execute(input: Record<string, unknown>): ToolResult | Promise<ToolResult>;
   isReadOnly(): boolean;
   isConcurrencySafe(): boolean;
   /** 可选：为权限对话框提供详细操作描述（含 diff 等） */
