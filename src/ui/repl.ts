@@ -5698,7 +5698,11 @@ export class REPL {
 /** readline.question 的 Promise 封装 */
 function question(rl: readline.Interface, prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    rl.question(prompt, resolve);
-    rl.once('close', () => reject(new Error('readline closed')));
+    const onClose = () => reject(new Error('readline closed'));
+    rl.once('close', onClose);
+    rl.question(prompt, (answer) => {
+      rl.removeListener('close', onClose);
+      resolve(answer);
+    });
   });
 }
