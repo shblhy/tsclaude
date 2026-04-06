@@ -9,6 +9,9 @@
  * 3. 两种运行模式：-p 非交互管道模式 / 交互式 REPL
  */
 
+// 加载 .env 文件
+import 'dotenv/config';
+
 // ── 快速路径：--version / -v 直接退出，不加载任何模块 ──────────
 if (process.argv.includes('--version') || process.argv.includes('-v')) {
   const fs = require('fs');
@@ -275,6 +278,8 @@ async function main() {
   await repl.connectMcpServers();
   if (opts.continue) {
     repl.autoResume();
+  } else if (opts.resume) {
+    repl.resumeById(opts.resume);
   }
   await repl.run();
 }

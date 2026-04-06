@@ -349,6 +349,20 @@ export class REPL {
     }
   }
 
+  /** --resume <id> 模式：启动前恢复指定会话 */
+  resumeById(sessionId: string): void {
+    const messages = this.sessionStore.loadById(sessionId);
+    if (messages) {
+      this.sessionStore.switchTo(sessionId);
+      this.engine.restoreMessages(messages);
+      this.sessionStore.loadTags();
+      console.log(`✓ 已恢复会话 ${sessionId}（${messages.length} 条消息）\n`);
+    } else {
+      console.log(`${C.error}错误：未找到会话 ${sessionId}${C.reset}\n`);
+      console.log(`${C.dim}使用 /sessions 查看所有可用会话${C.reset}\n`);
+    }
+  }
+
   async run(): Promise<void> {
     const rl = readline.createInterface({
       input:  process.stdin,
